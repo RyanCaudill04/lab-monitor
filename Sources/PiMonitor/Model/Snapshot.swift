@@ -18,7 +18,7 @@ struct Snapshot: Decodable {
     let errors: [String]
 
     /// The collector output version this app understands (collector.py SCHEMA).
-    static let expectedSchema = 2
+    static let expectedSchema = 3
 
     var date: Date { Date(timeIntervalSince1970: t) }
 
@@ -149,7 +149,9 @@ struct Container: Decodable, Identifiable {
     let ports: [String]
     let ips: [String]
     let tokenInArgs: Bool
-    let stats: ContainerStats?
+    let pid: Int?
+    /// Kernel counters for a running container (nil when stopped).
+    let usage: ContainerUsage?
 
     /// Compose project, or nil for containers started by hand (`project` arrives as "").
     var projectName: String? { (project?.isEmpty ?? true) ? nil : project }
@@ -171,15 +173,18 @@ struct Container: Decodable, Identifiable {
     }
 }
 
-struct ContainerStats: Decodable {
-    let cpuPct: Double
-    let memUsed: Int64?
-    let memLimit: Int64?
+/// Raw counters from the container's cgroup. RateTracker turns them into rates.
+struct ContainerUsage: Decodable {
+    let cpuUsec: Int64?        // total CPU time used, microseconds
+    let memBytes: Int64?
+    /// True when memory comes from the kernel's memory cgroup; false = sum of process memory (approximate).
+    let memExact: Bool?
+    let ioRead: Int64?
+    let ioWrite: Int64?
+    let pids: Int?
+    /// nil for host-network containers: their traffic is the Pi's own.
     let netRx: Int64?
     let netTx: Int64?
-    let blockRead: Int64?
-    let blockWrite: Int64?
-    let pids: Int?
 }
 
 // MARK: - Router

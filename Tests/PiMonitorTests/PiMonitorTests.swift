@@ -15,7 +15,7 @@ final class SnapshotTests: XCTestCase {
     }
 
     func testSchemaMismatchIsAClearError() {
-        let old = Data(SampleSnapshot.json.replacingOccurrences(of: "\"schema\": 2", with: "\"schema\": 1").utf8)
+        let old = Data(SampleSnapshot.json.replacingOccurrences(of: "\"schema\": 3", with: "\"schema\": 1").utf8)
         XCTAssertThrowsError(try Snapshot.decode(old)) { error in
             XCTAssertTrue(error.localizedDescription.contains("format 1"), error.localizedDescription)
         }
@@ -135,6 +135,35 @@ final class RateTrackerTests: XCTestCase {
         tracker.ingest(try later(by: 5, rxBytes: 6000))
         XCTAssertFalse(tracker.ingest(try SampleSnapshot.make()), "a late poll must not move time backwards")
         XCTAssertNil(tracker.rates["eth0"])
+    }
+}
+
+final class UsageTests: XCTestCase {
+    func testRankingPutsUnmeasurableLast() throws {
+        let s = try SampleSnapshot.make()
+        let router = s.container("pi-router")!
+        let measured = UsageEntry(container: router, rates: ContainerRates(cpuPct: 3, diskRead: 0, diskWrite: 0, netRx: nil, netTx: nil))
+        let unknown = UsageEntry(container: s.containers[1], rates: nil)
+        XCTAssertEqual([unknown, measured].ranked(by: .cpu).map(\.container.name), ["pi-router", "old_tunnel"])
+        XCTAssertNil(measured.value(.network), "host-network containers can't be measured alone")
+        XCTAssertTrue(measured.memoryIsApproximate)
+    }
+
+    func testFormats() {
+        XCTAssertEqual(UsageMetric.cpu.format(3.25), "3.2%")
+        XCTAssertEqual(UsageMetric.cpu.format(nil), "—")
+        XCTAssertEqual(UsageMetric.cpu.format(0.04), "0.04%", "small values keep two decimals")
+        XCTAssertEqual(UsageMetric.disk.format(0.2), "0 B/s")
+    }
+}
+
+final class SSHArgumentsTests: XCTestCase {
+    func testInteractiveSessionAllowsPromptsAndGetsATerminal() {
+        let args = SSHClient.interactiveArguments(host: "raspberrypi")
+        XCTAssertEqual(args.last, "raspberrypi")
+        XCTAssertTrue(args.contains("-t"))
+        XCTAssertFalse(args.contains("BatchMode=yes"), "a terminal must be able to ask for passphrases and host keys")
+        XCTAssertTrue(args.contains { $0.hasPrefix("ControlPath=") }, "reuses the app's shared connection")
     }
 }
 

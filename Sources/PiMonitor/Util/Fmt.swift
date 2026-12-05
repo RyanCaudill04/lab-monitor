@@ -20,6 +20,12 @@ enum Fmt {
         }
     }
 
+    /// Bytes per second, for disk and per-container traffic ("1.2 MB/s").
+    static func byteRate(_ bytesPerSec: Double?) -> String {
+        guard let b = bytesPerSec else { return "—" }
+        return b < 1 ? "0 B/s" : bytes(Int64(b)) + "/s"
+    }
+
     /// Number and unit separately, for big readouts: (value: "16", unit: "kb/s").
     static func rateParts(_ bytesPerSec: Double?) -> (value: String, unit: String) {
         let parts = rate(bytesPerSec).split(separator: " ", maxSplits: 1).map(String.init)

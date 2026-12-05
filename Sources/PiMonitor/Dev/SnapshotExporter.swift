@@ -15,7 +15,7 @@ enum SnapshotExporter {
         return URL(fileURLWithPath: (args[i + 1] as NSString).expandingTildeInPath)
     }
 
-    static func run(monitor: Monitor, settings: AppSettings, to dir: URL) async {
+    static func run(monitor: Monitor, settings: AppSettings, terminals: TerminalStore, to dir: URL) async {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         monitor.start()
         // Wait for enough polls that rates and charts have something to show.
@@ -30,6 +30,7 @@ enum SnapshotExporter {
                 let view = ContentView(initialSelection: section)
                     .environment(monitor)
                     .environment(settings)
+                    .environment(terminals)
                     .frame(width: size.width, height: size.height)
                 await render(view, size: size, appearance: appearance,
                              to: dir.appendingPathComponent("\(section.rawValue.lowercased())-\(suffix).png"))

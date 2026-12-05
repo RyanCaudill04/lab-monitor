@@ -26,10 +26,10 @@ import sys
 import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime
 
 # ---------------------------------------------------------------- settings --
-SCHEMA = 2  # bump whenever the JSON shape changes; the app refuses a mismatch
+SCHEMA = 3  # bump whenever the JSON shape changes; the app refuses a mismatch
 DEFAULTS = {  # overridden by the app's settings argument
     "router_container": "pi-router",
     "ping_target": "1.1.1.1",
@@ -73,25 +73,6 @@ SECRET_RE = re.compile(r"(eyJ[A-Za-z0-9_\-=.]{20,}|(?i:(token|secret|password|ke
 
 def scrub(line):
     return SECRET_RE.sub("<redacted>", line)
-
-
-UNITS = {"b": 1, "kb": 1e3, "mb": 1e6, "gb": 1e9, "tb": 1e12,
-         "kib": 1024, "mib": 1024 ** 2, "gib": 1024 ** 3, "tib": 1024 ** 4}
-
-
-def parse_size(s):
-    m = re.match(r"\s*([\d.]+)\s*([a-zA-Z]*)", s or "")
-    if not m:
-        return None
-    return int(float(m.group(1)) * UNITS.get(m.group(2).lower(), 1))
-
-
-def pair(s):
-    """'609MB / 800MB' -> (609000000, 800000000)"""
-    parts = (s or "").split("/")
-    if len(parts) != 2:
-        return None, None
-    return parse_size(parts[0]), parse_size(parts[1])
 
 
 def iso_to_epoch(s):
@@ -235,7 +216,7 @@ INSPECT_FMT = (
     # Docker 29 errors on missing map keys, so optional fields go through `index`
     '"health":{{with index .State "Health"}}{{json .Status}}{{else}}null{{end}},'
     '"started":{{json .State.StartedAt}},"finished":{{json .State.FinishedAt}},'
-    '"exit_code":{{.State.ExitCode}},"restarts":{{.RestartCount}},'
+    '"exit_code":{{.State.ExitCode}},"restarts":{{.RestartCount}},"pid":{{.State.Pid}},'
     '"policy":{{json .HostConfig.RestartPolicy.Name}},"network":{{json .HostConfig.NetworkMode}},'
     '"project":{{json (index .Config.Labels "com.docker.compose.project")}},'
     '"service":{{json (index .Config.Labels "com.docker.compose.service")}},'
@@ -267,23 +248,65 @@ def containers():
     return out
 
 
-def docker_stats():
-    stats = {}
-    for ln in run(["docker", "stats", "--no-stream", "--no-trunc", "--format", "{{json .}}"], timeout=15).splitlines():
-        try:
-            s = json.loads(ln)
-        except Exception:
-            continue
-        mem_used, mem_limit = pair(s.get("MemUsage"))
-        rx, tx = pair(s.get("NetIO"))
-        br, bw = pair(s.get("BlockIO"))
-        stats[s["ID"]] = {
-            "cpu_pct": float(s.get("CPUPerc", "0").rstrip("%") or 0),
-            "mem_used": mem_used, "mem_limit": mem_limit,
-            "net_rx": rx, "net_tx": tx, "block_read": br, "block_write": bw,
-            "pids": to_int(s.get("PIDs")),
-        }
-    return stats
+# Per-container usage straight from the kernel's cgroup files (no root needed).
+# Cheaper than `docker stats`, and it still works when the memory cgroup is off.
+CGROUP_DIRS = ("/sys/fs/cgroup/system.slice/docker-{id}.scope", "/sys/fs/cgroup/docker/{id}")
+
+
+def parse_cpu_stat(text):
+    """cgroup v2 cpu.stat -> total CPU time used, in microseconds."""
+    m = re.search(r"^usage_usec (\d+)", text, re.M)
+    return int(m.group(1)) if m else None
+
+
+def parse_io_stat(text):
+    """cgroup v2 io.stat -> (bytes read, bytes written), summed over devices."""
+    r = sum(int(x) for x in re.findall(r"rbytes=(\d+)", text))
+    w = sum(int(x) for x in re.findall(r"wbytes=(\d+)", text))
+    return r, w
+
+
+def parse_net_dev(text):
+    """/proc/<pid>/net/dev -> (rx bytes, tx bytes), excluding loopback."""
+    rx = tx = 0
+    for ln in text.splitlines()[2:]:
+        name, _, rest = ln.partition(":")
+        f = rest.split()
+        if name.strip() != "lo" and len(f) >= 9:
+            rx += int(f[0])
+            tx += int(f[8])
+    return rx, tx
+
+
+def parse_vmrss(status_text):
+    """/proc/<pid>/status -> resident memory in bytes."""
+    m = re.search(r"^VmRSS:\s+(\d+) kB", status_text, re.M)
+    return int(m.group(1)) * 1024 if m else 0
+
+
+def container_usage(c):
+    """Counters for one running container. The app turns counters into rates."""
+    if c["state"] != "running":
+        return None
+    cg = next((d.format(id=c["id"]) for d in CGROUP_DIRS if os.path.isdir(d.format(id=c["id"]))), None)
+    if not cg:
+        return None
+    pids = [p for p in read(os.path.join(cg, "cgroup.procs")).split() if p.isdigit()]
+    # Exact memory when the memory cgroup is on; otherwise add up each process's resident memory.
+    exact = to_int(read(os.path.join(cg, "memory.current")))
+    mem = exact if exact is not None else sum(parse_vmrss(read(f"/proc/{p}/status")) for p in pids)
+    io_r, io_w = parse_io_stat(read(os.path.join(cg, "io.stat")))
+    usage = {
+        "cpu_usec": parse_cpu_stat(read(os.path.join(cg, "cpu.stat"))),
+        "mem_bytes": mem, "mem_exact": exact is not None,
+        "io_read": io_r, "io_write": io_w,
+        "pids": len(pids),
+        "net_rx": None, "net_tx": None,
+    }
+    # Host-network containers share the Pi's interfaces, so their traffic can't be told apart.
+    if c["network"] != "host" and c.get("pid"):
+        usage["net_rx"], usage["net_tx"] = parse_net_dev(read(f"/proc/{c['pid']}/net/dev"))
+    return usage
 
 
 # ------------------------------------------------------------------ router --
@@ -702,15 +725,13 @@ def main():
         f_ping = ex.submit(ping, CONFIG["ping_target"])
         f_gw = ex.submit(ping, gw) if gw else None
         f_ctrs = ex.submit(containers)
-        f_stats = ex.submit(docker_stats)
         f_router = ex.submit(router)
         ctrs = f_ctrs.result()
         f_cf = ex.submit(cloudflare, ctrs)
         f_svc = ex.submit(services, ctrs)
 
-        stats = f_stats.result()
         for c in ctrs:
-            c["stats"] = stats.get(c["id"])
+            c["usage"] = container_usage(c)
 
         snapshot = {
             "schema": SCHEMA,

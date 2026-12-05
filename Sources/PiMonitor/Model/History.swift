@@ -57,5 +57,8 @@ enum Metric {
     static func core(_ i: Int) -> String { "host.core.\(i)" }
     static func tunnelReq(_ name: String) -> String { "tunnel.req.\(name)" }     // requests / min
     static func tunnel5xx(_ name: String) -> String { "tunnel.5xx.\(name)" }
-    static func containerCPU(_ name: String) -> String { "ctr.cpu.\(name)" }
+    static func containerCPU(_ name: String) -> String { "ctr.cpu.\(name)" }    // % of the whole Pi
+    static func containerMem(_ name: String) -> String { "ctr.mem.\(name)" }    // bytes
+    static func containerDisk(_ name: String) -> String { "ctr.disk.\(name)" }  // read + write, bytes/s
+    static func containerNet(_ name: String) -> String { "ctr.net.\(name)" }    // rx + tx, bytes/s
 }

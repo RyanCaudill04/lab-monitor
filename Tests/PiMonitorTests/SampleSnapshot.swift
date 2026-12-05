@@ -6,7 +6,7 @@ import Foundation
 enum SampleSnapshot {
     static let json = #"""
     {
-      "schema": 2, "t": 1796487000.0, "collector_ms": 2100, "errors": [],
+      "schema": 3, "t": 1796487000.0, "collector_ms": 2100, "errors": [],
       "host": {
         "hostname": "raspberrypi", "model": "Raspberry Pi 5 Model B Rev 1.1", "os": "Debian GNU/Linux 13 (trixie)",
         "kernel": "6.18.50+rpt-rpi-2712", "uptime_s": 400000.0, "load": [0.1, 0.05, 0.01],
@@ -29,10 +29,10 @@ enum SampleSnapshot {
         {"id": "a1", "name": "pi-router", "image": "pi-router:local", "state": "running", "health": "healthy",
          "started_at": 1796480000.0, "finished_at": null, "exit_code": 0, "restarts": 0, "policy": "unless-stopped",
          "network": "host", "project": "pi-router", "service": "pi-router", "ports": [], "ips": [], "token_in_args": false,
-         "stats": {"cpu_pct": 0.0, "mem_used": 0, "mem_limit": 0, "net_rx": 0, "net_tx": 0, "block_read": 0, "block_write": 0, "pids": 2}},
+         "pid": 1234, "usage": {"cpu_usec": 1000000, "mem_bytes": 2500000, "mem_exact": false, "io_read": 0, "io_write": 0, "pids": 2, "net_rx": null, "net_tx": null}},
         {"id": "b2", "name": "old_tunnel", "image": "cloudflare/cloudflared:latest", "state": "exited", "health": null,
          "started_at": null, "finished_at": 1795000000.0, "exit_code": 0, "restarts": 0, "policy": "no",
-         "network": "bridge", "project": "", "service": "", "ports": [], "ips": [], "token_in_args": true, "stats": null}
+         "network": "bridge", "project": "", "service": "", "ports": [], "ips": [], "token_in_args": true, "pid": 0, "usage": null}
       ],
       "router": {
         "container": "pi-router", "lan_if": "eth0", "wan_if": "wlan0", "lan_addr": "192.168.50.1/24", "lan_net": "192.168.50.0/24",

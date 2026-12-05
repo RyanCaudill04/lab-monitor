@@ -86,7 +86,9 @@ ssh raspberrypi 'mkdir -p ~/.config/pi-monitor' && scp pi/services.toml raspberr
 | Cloudflare | each tunnel's edge connections and locations, requests/min, response codes, reconnects, version vs. latest, recent warnings; public endpoint checks through Cloudflare; traffic-spike and 5xx alerts (from the `pi-watchdog` plan) |
 | Services | Minecraft (lazymc awake/sleeping, players, backups), Web app health + auto-updater, local health endpoints |
 | System | CPU/temp/memory charts, per-core load, clocks, fan, throttling, interfaces |
+| Usage | Containers ranked by CPU (share of the whole Pi), memory, disk or network, plus the top five over the last hour. Containers can also be sorted by these on the Containers screen |
 | Logs | any container, or the `cloudflared` systemd journal, with filter + follow |
+| Terminal | SSH tabs to the Pi, built on [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm). Tabs stay open while you use other screens, and reuse the app's SSH connection |
 | Alerts | active alerts by category, and a history of what was raised and cleared |
 
 Alerts that point to a fix show the command with a **Copy** button. The app never runs fixes itself. The only things it changes on the Pi are the container start/stop/restart buttons, and each one asks first.

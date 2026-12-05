@@ -4,6 +4,8 @@ import SwiftUI
 struct PiMonitorApp: App {
     @State private var settings: AppSettings
     @State private var monitor: Monitor
+    /// Terminal tabs live here, so they stay open while you switch screens.
+    @State private var terminals = TerminalStore()
 
     init() {
         let s = AppSettings()
@@ -11,7 +13,7 @@ struct PiMonitorApp: App {
         let m = Monitor(settings: s)
         _monitor = State(initialValue: m)
         if let dir = SnapshotExporter.requestedDirectory {
-            Task { @MainActor in await SnapshotExporter.run(monitor: m, settings: s, to: dir) }
+            Task { @MainActor in await SnapshotExporter.run(monitor: m, settings: s, terminals: TerminalStore(), to: dir) }
         }
     }
 
@@ -21,6 +23,7 @@ struct PiMonitorApp: App {
             ContentView()
                 .environment(monitor)
                 .environment(settings)
+                .environment(terminals)
                 .frame(minWidth: 980, minHeight: 640)
                 .task { monitor.start() }
         }

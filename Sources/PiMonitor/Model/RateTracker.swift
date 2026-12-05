@@ -12,6 +12,8 @@ struct RateTracker {
     private(set) var corePercents: [Double] = []
     /// Bytes per second for each network interface.
     private(set) var rates: [String: (rx: Double, tx: Double)] = [:]
+    /// Latest per-container rates, keyed by container name.
+    private(set) var containerRates: [String: ContainerRates] = [:]
     private var last: Snapshot?
 
     /// Returns false (and changes nothing) when `s` isn't newer than the last snapshot.
@@ -41,8 +43,13 @@ struct RateTracker {
             history.record(Metric.wanDown, rates[r.wanIf]?.rx, at: now)
             history.record(Metric.wanUp, rates[r.wanIf]?.tx, at: now)
         }
+        if let prev, dt > 0 { containerRates(from: prev, to: s, dt: dt) }
         for c in s.containers {
-            history.record(Metric.containerCPU(c.name), c.stats?.cpuPct, at: now)
+            let r = containerRates[c.name]
+            history.record(Metric.containerCPU(c.name), r?.cpuPct, at: now)
+            history.record(Metric.containerMem(c.name), c.usage?.memBytes.map(Double.init), at: now)
+            history.record(Metric.containerDisk(c.name), r.map { $0.diskRead + $0.diskWrite }, at: now)
+            history.record(Metric.containerNet(c.name), r?.netTotal, at: now)
         }
         return true
     }
@@ -65,6 +72,23 @@ struct RateTracker {
         }
     }
 
+    /// CPU as a share of the whole Pi (all cores = 100 %), plus disk and network bytes/s.
+    private mutating func containerRates(from prev: Snapshot, to s: Snapshot, dt: Double) {
+        var out: [String: ContainerRates] = [:]
+        for c in s.containers {
+            guard let u = c.usage, let p = prev.container(c.name)?.usage else { continue }
+            func rate(_ a: Int64?, _ b: Int64?) -> Double? {
+                guard let a, let b, a >= b else { return nil }   // counter reset = container restarted
+                return Double(a - b) / dt
+            }
+            let cpu = rate(u.cpuUsec, p.cpuUsec).map { $0 / 1e6 / Double(max(s.host.cpuCount, 1)) * 100 }
+            out[c.name] = ContainerRates(cpuPct: cpu ?? 0,
+                                         diskRead: rate(u.ioRead, p.ioRead) ?? 0, diskWrite: rate(u.ioWrite, p.ioWrite) ?? 0,
+                                         netRx: rate(u.netRx, p.netRx), netTx: rate(u.netTx, p.netTx))
+        }
+        containerRates = out
+    }
+
     /// Requests per minute from cloudflared's own counters. A counter that went
     /// backwards means the tunnel restarted, so that interval is skipped.
     private mutating func tunnelRates(from prev: Snapshot, to s: Snapshot, dt: Double, at now: Date) {
@@ -75,4 +99,14 @@ struct RateTracker {
             history.record(Metric.tunnel5xx(t.name), Double(max(0, m.count5xx - pm.count5xx)) / dt * 60, at: now)
         }
     }
+}
+
+struct ContainerRates {
+    var cpuPct: Double
+    var diskRead: Double
+    var diskWrite: Double
+    /// nil for host-network containers.
+    var netRx: Double?
+    var netTx: Double?
+    var netTotal: Double? { netRx.map { $0 + (netTx ?? 0) } }
 }

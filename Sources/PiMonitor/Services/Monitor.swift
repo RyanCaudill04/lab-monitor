@@ -41,6 +41,12 @@ final class Monitor {
     var cpuPercent: Double? { tracker.cpuPercent }
     var corePercents: [Double] { tracker.corePercents }
     var rates: [String: (rx: Double, tx: Double)] { tracker.rates }
+    var containerRates: [String: ContainerRates] { tracker.containerRates }
+    /// Running containers with their latest usage, for the Usage screen and Containers sorting.
+    var usage: [UsageEntry] {
+        (snapshot?.containers ?? []).filter(\.isRunning)
+            .map { UsageEntry(container: $0, rates: tracker.containerRates[$0.name]) }
+    }
     var alerts: [Alert] { alertCenter.active }
     var alertLog: [AlertEvent] { alertCenter.log }
     /// Warnings and criticals only.

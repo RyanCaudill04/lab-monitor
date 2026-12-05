@@ -8,8 +8,10 @@ enum NavSection: String, CaseIterable, Identifiable {
     case cloudflare = "Cloudflare"
     case services = "Services"
     case containers = "Containers"
+    case usage = "Usage"
     case system = "System"
     case logs = "Logs"
+    case terminal = "Terminal"
 
     var id: String { rawValue }
     var symbol: String {
@@ -21,8 +23,10 @@ enum NavSection: String, CaseIterable, Identifiable {
         case .cloudflare: return "cloud"
         case .services: return "gamecontroller"
         case .containers: return "shippingbox"
+        case .usage: return "chart.bar.xaxis"
         case .system: return "cpu"
         case .logs: return "text.alignleft"
+        case .terminal: return "terminal"
         }
     }
 }
@@ -73,8 +77,10 @@ struct ContentView: View {
             case .cloudflare: CloudflareView()
             case .services: ServicesView()
             case .containers: ContainersView()
+            case .usage: UsageView()
             case .system: SystemView()
             case .logs: LogsView()
+            case .terminal: TerminalScreen()
             }
         }
     }
@@ -113,8 +119,10 @@ struct Sidebar: View {
             heading("On the Pi")
             row(.services)
             row(.containers)
+            row(.usage)
             row(.system)
             row(.logs)
+            row(.terminal)
 
             Spacer(minLength: 12)
 

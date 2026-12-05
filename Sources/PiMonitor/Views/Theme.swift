@@ -38,7 +38,10 @@ enum Theme {
     static let series1 = dynamic(light: 0x2A78D6, dark: 0x3987E5)   // blue
     static let series2 = dynamic(light: 0xEB6834, dark: 0xD95926)   // orange
     static let series3 = dynamic(light: 0x1BAF7A, dark: 0x199E70)   // aqua (needs visible labels on light)
-    static let series = [series1, series2, series3]
+    static let series4 = dynamic(light: 0xEDA100, dark: 0xC98500)   // yellow
+    static let series5 = dynamic(light: 0xE87BA4, dark: 0xD55181)   // magenta
+    /// Fixed order, validated for colour-blind separation in both modes. Max 5 series per chart.
+    static let series = [series1, series2, series3, series4, series5]
 
     // MARK: Type
     static let pageTitle = Font.system(size: 26, weight: .regular, design: .serif)

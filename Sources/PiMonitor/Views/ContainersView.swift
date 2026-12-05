@@ -7,15 +7,22 @@ struct ContainersView: View {
     @State private var pending: (action: Monitor.ContainerAction, name: String)?
     @State private var actionError: String?
     @State private var busy: String?
+    /// nil = grouped by Compose project; otherwise one list ranked by this usage measure.
+    @State private var sort: UsageMetric?
 
     var body: some View {
         if let s = monitor.snapshot {
-            let groups = s.containersByProject
-                .map { (project: $0.project, containers: $0.containers.filter(matches)) }
-                .filter { !$0.containers.isEmpty }
+            let groups = grouped(s)
             let running = s.containers.filter(\.isRunning).count
             VStack(spacing: 0) {
             PageHeader(title: "Containers", subtitle: "\(running) running, \(s.containers.count - running) stopped") {
+                Picker("Sort", selection: $sort) {
+                    Text("By project").tag(UsageMetric?.none)
+                    Divider()
+                    ForEach(UsageMetric.allCases) { Text("By \($0.rawValue.lowercased())").tag(UsageMetric?.some($0)) }
+                }
+                .labelsHidden()
+                .fixedSize()
                 TextField("Filter", text: $search)
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 180)
@@ -25,7 +32,7 @@ struct ContainersView: View {
                     ForEach(groups, id: \.project) { group in
                         Section(group.project) {
                             ForEach(group.containers) { c in
-                                ContainerRow(container: c, cpuSamples: monitor.history[Metric.containerCPU(c.name)], busy: busy == c.name)
+                                ContainerRow(container: c, metric: sort ?? .cpu, busy: busy == c.name)
                                     .tag(c.id)
                                     .contextMenu { actions(for: c) }
                             }
@@ -83,6 +90,21 @@ struct ContainersView: View {
         return "\(p.action.rawValue.capitalized) \(p.name)?"
     }
 
+    /// Project groups, or a single list ranked by the chosen usage measure.
+    private func grouped(_ s: Snapshot) -> [(project: String, containers: [Container])] {
+        if let sort {
+            let rates = monitor.containerRates
+            let ranked = s.containers.filter(matches)
+                .map { UsageEntry(container: $0, rates: rates[$0.name]) }
+                .ranked(by: sort)
+                .map(\.container)
+            return ranked.isEmpty ? [] : [("By \(sort.rawValue.lowercased())", ranked)]
+        }
+        return s.containersByProject
+            .map { (project: $0.project, containers: $0.containers.filter(matches)) }
+            .filter { !$0.containers.isEmpty }
+    }
+
     private func matches(_ c: Container) -> Bool {
         search.isEmpty || c.name.localizedCaseInsensitiveContains(search) || c.image.localizedCaseInsensitiveContains(search)
     }
@@ -112,9 +134,13 @@ struct ContainersView: View {
 }
 
 struct ContainerRow: View {
+    @Environment(Monitor.self) private var monitor
     var container: Container
-    var cpuSamples: [Sample]
+    /// The usage measure shown on the right (the one the list is sorted by).
+    var metric: UsageMetric
     var busy: Bool
+    private var entry: UsageEntry { UsageEntry(container: container, rates: monitor.containerRates[container.name]) }
+    private var samples: [Sample] { monitor.history[metric.historyKey(container.name)] }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -128,11 +154,11 @@ struct ContainerRow: View {
                 Text(statusLine).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             }
             Spacer()
-            if cpuSamples.count > 2 {
-                Sparkline(samples: cpuSamples, domain: 0...max(5, (cpuSamples.map(\.value).max() ?? 0) * 1.2)).frame(width: 64, height: 18)
+            if samples.count > 2 {
+                Sparkline(samples: samples).frame(width: 64, height: 18)
             }
-            Text(container.stats.map { String(format: "%.1f%%", $0.cpuPct) } ?? "—")
-                .font(.callout).monospacedDigit().foregroundStyle(.secondary).frame(width: 52, alignment: .trailing)
+            Text(container.isRunning ? metric.format(entry.value(metric)) : "—")
+                .font(.callout).monospacedDigit().foregroundStyle(.secondary).frame(width: 78, alignment: .trailing)
         }
         .padding(.vertical, 2)
     }
@@ -148,6 +174,7 @@ struct ContainerRow: View {
 struct ContainerDetail: View {
     @Environment(Monitor.self) private var monitor
     var container: Container
+    private var rate: ContainerRates? { monitor.containerRates[container.name] }
     var actions: AnyView
     @State private var logs = ""
     @State private var loadingLogs = false
@@ -168,13 +195,13 @@ struct ContainerDetail: View {
                             Stat(label: "Restarts", value: "\(container.restarts)", detail: "policy: \(container.policy)")
                         }
                         GridRow {
-                            Stat(label: "CPU", value: container.stats.map { String(format: "%.2f%%", $0.cpuPct) } ?? "—")
+                            Stat(label: "CPU", value: rate.map { String(format: "%.2f%%", $0.cpuPct) } ?? "—", detail: "of the whole Pi")
                             Stat(label: "Memory", value: memoryText,
-                                 detail: monitor.snapshot?.host.memoryCgroup == false ? "cgroup off" : nil)
+                                 detail: nil)
                         }
                         GridRow {
-                            Stat(label: "Net in / out", value: "\(Fmt.bytes(container.stats?.netRx)) / \(Fmt.bytes(container.stats?.netTx))")
-                            Stat(label: "Disk read / write", value: "\(Fmt.bytes(container.stats?.blockRead)) / \(Fmt.bytes(container.stats?.blockWrite))")
+                            Stat(label: "Network in / out", value: rate?.netRx == nil ? "Shared with the Pi" : "\(Fmt.rate(rate?.netRx)) / \(Fmt.rate(rate?.netTx))")
+                            Stat(label: "Disk read / write", value: "\(Fmt.bytes(rate.map { Int64($0.diskRead) }))/s / \(Fmt.bytes(rate.map { Int64($0.diskWrite) }))/s")
                         }
                         GridRow {
                             Stat(label: "Network", value: container.network, detail: container.ips.joined(separator: ", "))
@@ -182,7 +209,7 @@ struct ContainerDetail: View {
                         }
                         GridRow {
                             Stat(label: "Started", value: container.started.map { $0.formatted(date: .abbreviated, time: .shortened) } ?? "—")
-                            Stat(label: "Processes", value: Fmt.int(container.stats?.pids))
+                            Stat(label: "Processes", value: Fmt.int(container.usage?.pids))
                         }
                     }
                     Text(container.image).font(Theme.mono).foregroundStyle(.secondary).textSelection(.enabled)
@@ -211,8 +238,8 @@ struct ContainerDetail: View {
     }
 
     private var memoryText: String {
-        guard let s = container.stats, let used = s.memUsed, used > 0 else { return "n/a" }
-        return "\(Fmt.bytes(used)) / \(Fmt.bytes(s.memLimit))"
+        guard let used = container.usage?.memBytes, used > 0 else { return "—" }
+        return Fmt.bytes(used) + (container.usage?.memExact == true ? "" : " (approx.)")
     }
 
     private func loadLogs() async {

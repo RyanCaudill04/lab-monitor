@@ -48,6 +48,27 @@ class RouterParsers(unittest.TestCase):
         self.assertIsNotNone(queries[0]["t"])
 
 
+class ContainerUsage(unittest.TestCase):
+    def test_cpu_stat(self):
+        self.assertEqual(collector.parse_cpu_stat("usage_usec 5610852946\nuser_usec 4840538729\n"), 5610852946)
+        self.assertIsNone(collector.parse_cpu_stat(""))
+
+    def test_io_stat_sums_devices(self):
+        text = ("259:0 rbytes=50438144 wbytes=100 rios=1994 wios=294 dbytes=0 dios=0\n"
+                "179:0 rbytes=1000 wbytes=24 rios=1 wios=1 dbytes=0 dios=0\n")
+        self.assertEqual(collector.parse_io_stat(text), (50439144, 124))
+
+    def test_net_dev_skips_loopback(self):
+        text = ("Inter-|   Receive |  Transmit\n face |bytes packets|bytes packets\n"
+                "    lo:  297024    4808    0    0    0     0          0         0   297024    4808    0    0    0     0       0          0\n"
+                "  eth0: 1087665328 1382828    0    0    0     0          0         0 1094803998 1382236    0    0    0     0       0          0\n")
+        self.assertEqual(collector.parse_net_dev(text), (1087665328, 1094803998))
+
+    def test_vmrss(self):
+        self.assertEqual(collector.parse_vmrss("Name:\tjava\nVmRSS:\t 1971552 kB\n"), 1971552 * 1024)
+        self.assertEqual(collector.parse_vmrss("Name:\tkthread\n"), 0, "kernel threads have no VmRSS")
+
+
 class CloudflareMetrics(unittest.TestCase):
     def test_version_is_not_go_version(self):
         m = collector.parse_metrics(

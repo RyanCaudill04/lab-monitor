@@ -23,17 +23,28 @@ enum SSHError: LocalizedError {
 struct SSHClient {
     var host: String
 
-    private var baseArguments: [String] {
+    /// Shares one SSH connection between polls and terminal tabs.
+    private static var connectionSharing: [String] {
         let control = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".ssh/pimon-%C").path
         return [
-            "-o", "BatchMode=yes",        // never hang on a password prompt
             "-o", "ConnectTimeout=5",
             "-o", "ServerAliveInterval=10",
             "-o", "ControlMaster=auto",
             "-o", "ControlPath=\(control)",
             "-o", "ControlPersist=120",
         ]
+    }
+
+    /// For background commands: never stop to ask a question.
+    private var baseArguments: [String] {
+        ["-o", "BatchMode=yes"] + Self.connectionSharing
+    }
+
+    /// For an interactive terminal: prompts (host keys, passphrases) are allowed,
+    /// and a terminal is always allocated.
+    static func interactiveArguments(host: String) -> [String] {
+        connectionSharing + ["-t", host]
     }
 
     /// Runs `command` on the Pi, optionally piping `input` to its stdin.
