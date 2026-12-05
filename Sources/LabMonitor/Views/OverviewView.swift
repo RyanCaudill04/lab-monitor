@@ -89,7 +89,7 @@ struct OverviewView: View {
                                   value: t.isConnected ? String(format: "%.0f req/min", monitor.history.last(Metric.tunnelReq(t.name)) ?? 0) : "Not connected")
                     }
                 }
-                group("Services", action: { go(.services) }) {
+                group("Apps", action: { go(.apps) }) {
                     ForEach(s.services) { svc in
                         StatusRow(level: svc.level(in: s), name: svc.name, value: svc.summary(in: s))
                     }

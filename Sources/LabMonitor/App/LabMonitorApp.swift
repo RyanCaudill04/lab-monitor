@@ -6,14 +6,17 @@ struct LabMonitorApp: App {
     @State private var monitor: Monitor
     /// Terminal tabs live here, so they stay open while you switch screens.
     @State private var terminals = TerminalStore()
+    @State private var apps: AppManager
+    @State private var forwarder = PortForwarder()
 
     init() {
         let s = AppSettings()
         _settings = State(initialValue: s)
         let m = Monitor(settings: s)
         _monitor = State(initialValue: m)
+        _apps = State(initialValue: AppManager(monitor: m))
         if let dir = SnapshotExporter.requestedDirectory {
-            Task { @MainActor in await SnapshotExporter.run(monitor: m, settings: s, terminals: TerminalStore(), to: dir) }
+            Task { @MainActor in await SnapshotExporter.run(monitor: m, settings: s, terminals: TerminalStore(), apps: AppManager(monitor: m), to: dir) }
         }
     }
 
@@ -24,6 +27,8 @@ struct LabMonitorApp: App {
                 .environment(monitor)
                 .environment(settings)
                 .environment(terminals)
+                .environment(apps)
+                .environment(forwarder)
                 .frame(minWidth: 980, minHeight: 640)
                 .task { monitor.start() }
         }

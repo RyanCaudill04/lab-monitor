@@ -15,7 +15,7 @@ final class SnapshotTests: XCTestCase {
     }
 
     func testSchemaMismatchIsAClearError() {
-        let old = Data(SampleSnapshot.json.replacingOccurrences(of: "\"schema\": 3", with: "\"schema\": 1").utf8)
+        let old = Data(SampleSnapshot.json.replacingOccurrences(of: "\"schema\": 4", with: "\"schema\": 1").utf8)
         XCTAssertThrowsError(try Snapshot.decode(old)) { error in
             XCTAssertTrue(error.localizedDescription.contains("format 1"), error.localizedDescription)
         }
@@ -154,6 +154,37 @@ final class UsageTests: XCTestCase {
         XCTAssertEqual(UsageMetric.cpu.format(nil), "—")
         XCTAssertEqual(UsageMetric.cpu.format(0.04), "0.04%", "small values keep two decimals")
         XCTAssertEqual(UsageMetric.disk.format(0.2), "0 B/s")
+    }
+}
+
+final class AppCatalogTests: XCTestCase {
+    func testCatalogAppsAreOnlyReachableThroughTheTunnel() {
+        for app in AppCatalog.all {
+            XCTAssertTrue(app.compose.contains("\"127.0.0.1:\(app.webPort):"), "\(app.id) must bind its web port to loopback only")
+            XCTAssertFalse(app.compose.range(of: #"- "\d+:\d+""#, options: .regularExpression) != nil, "\(app.id) publishes a port on all interfaces")
+            XCTAssertTrue(app.compose.contains("dev.labmonitor.app: \(app.id)"))
+            XCTAssertTrue(app.compose.contains("dev.labmonitor.web: \"\(app.webPort)\""))
+        }
+        XCTAssertEqual(Set(AppCatalog.all.map(\.id)).count, AppCatalog.all.count, "ids are unique")
+        XCTAssertEqual(Set(AppCatalog.all.map(\.webPort)).count, AppCatalog.all.count, "ports are unique")
+    }
+}
+
+final class PortForwardingTests: XCTestCase {
+    func testTunnelIsLoopbackOnBothEnds() {
+        let args = SSHClient.forwardArguments(host: "raspberrypi", localPort: 18222, remotePort: 8222)
+        XCTAssertTrue(args.contains("127.0.0.1:18222:127.0.0.1:8222"))
+        XCTAssertTrue(args.contains("ExitOnForwardFailure=yes"))
+        XCTAssertTrue(args.contains("-N"), "no remote command, forwarding only")
+        XCTAssertTrue(args.contains("ControlPath=none"), "own connection, so the process owns the tunnel")
+        XCTAssertEqual(args.last, "raspberrypi")
+    }
+
+    @MainActor
+    func testFreePortCheck() throws {
+        let port = try PortForwarder.freePort()
+        XCTAssertTrue(PortForwarder.isFree(port))
+        XCTAssertFalse(PortForwarder.accepts(port), "nothing listens on a free port")
     }
 }
 

@@ -29,7 +29,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
 # ---------------------------------------------------------------- settings --
-SCHEMA = 3  # bump whenever the JSON shape changes; the app refuses a mismatch
+SCHEMA = 4  # bump whenever the JSON shape changes; the app refuses a mismatch
 DEFAULTS = {  # overridden by the app's settings argument
     "router_container": "pi-router",
     "ping_target": "1.1.1.1",
@@ -220,6 +220,9 @@ INSPECT_FMT = (
     '"policy":{{json .HostConfig.RestartPolicy.Name}},"network":{{json .HostConfig.NetworkMode}},'
     '"project":{{json (index .Config.Labels "com.docker.compose.project")}},'
     '"service":{{json (index .Config.Labels "com.docker.compose.service")}},'
+    # Apps installed from Lab Monitor's catalog label themselves with an id and their web port
+    '"app_id":{{json (index .Config.Labels "dev.labmonitor.app")}},'
+    '"web_label":{{json (index .Config.Labels "dev.labmonitor.web")}},'
     '"ports":{{json .NetworkSettings.Ports}},'
     '"ips":[{{range $k, $v := .NetworkSettings.Networks}}{{json $v.IPAddress}},{{end}}""],'
     # only a yes/no about tokens on the command line -- never the value itself
@@ -238,6 +241,8 @@ def containers():
         except Exception:
             continue
         c["name"] = c["name"].lstrip("/")
+        c["app_id"] = c.get("app_id") or None
+        c["web_port"] = to_int(c.pop("web_label", None))
         c["ips"] = [i for i in c.get("ips", []) if i]
         c["started_at"] = iso_to_epoch(c.pop("started"))
         c["finished_at"] = iso_to_epoch(c.pop("finished"))
@@ -579,12 +584,23 @@ def plan_services(configured, ctrs, router_container):
             "tunnel": svc.get("tunnel"),
             "updater": svc.get("updater"),
             "minecraft": svc.get("minecraft"),
+            "web_port": to_int(svc.get("web")),
+            "app_id": None,
         })
+    labels = {c["name"]: c for c in ctrs}
     for project, names in sorted(by_project.items()):
         if project not in claimed and project != router_project:
-            plans.append({"name": project, "project": project, "source": "discovered",
+            # A catalog app names itself and its web port through container labels.
+            app = next((labels[n] for n in names if labels.get(n, {}).get("app_id")), None)
+            plans.append({"name": project, "project": project, "source": "catalog" if app else "discovered",
                           "containers": sorted(names), "checks": [], "tunnel": None,
-                          "updater": None, "minecraft": None})
+                          "updater": None, "minecraft": None,
+                          "web_port": app.get("web_port") if app else None,
+                          "app_id": app.get("app_id") if app else None})
+    # A configured service with no `web =` line can still pick up a web label.
+    for p in plans:
+        if p["web_port"] is None:
+            p["web_port"] = next((labels[n].get("web_port") for n in p["containers"] if labels.get(n, {}).get("web_port")), None)
     return plans
 
 
@@ -598,6 +614,7 @@ def run_service(plan):
     return {
         "name": plan["name"], "project": plan["project"], "source": plan["source"],
         "containers": plan["containers"], "tunnel": plan["tunnel"],
+        "web_port": plan["web_port"], "app_id": plan["app_id"],
         "checks": [check_http(c) for c in plan["checks"]],
         "updater": updater(plan["updater"]) if plan["updater"] else None,
         "minecraft": minecraft(plan["minecraft"]) if plan["minecraft"] else None,

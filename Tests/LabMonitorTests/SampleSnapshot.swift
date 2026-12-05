@@ -6,7 +6,7 @@ import Foundation
 enum SampleSnapshot {
     static let json = #"""
     {
-      "schema": 3, "t": 1796487000.0, "collector_ms": 2100, "errors": [],
+      "schema": 4, "t": 1796487000.0, "collector_ms": 2100, "errors": [],
       "host": {
         "hostname": "raspberrypi", "model": "Raspberry Pi 5 Model B Rev 1.1", "os": "Debian GNU/Linux 13 (trixie)",
         "kernel": "6.18.50+rpt-rpi-2712", "uptime_s": 400000.0, "load": [0.1, 0.05, 0.01],
@@ -29,10 +29,10 @@ enum SampleSnapshot {
         {"id": "a1", "name": "pi-router", "image": "pi-router:local", "state": "running", "health": "healthy",
          "started_at": 1796480000.0, "finished_at": null, "exit_code": 0, "restarts": 0, "policy": "unless-stopped",
          "network": "host", "project": "pi-router", "service": "pi-router", "ports": [], "ips": [], "token_in_args": false,
-         "pid": 1234, "usage": {"cpu_usec": 1000000, "mem_bytes": 2500000, "mem_exact": false, "io_read": 0, "io_write": 0, "pids": 2, "net_rx": null, "net_tx": null}},
+         "app_id": null, "web_port": null, "pid": 1234, "usage": {"cpu_usec": 1000000, "mem_bytes": 2500000, "mem_exact": false, "io_read": 0, "io_write": 0, "pids": 2, "net_rx": null, "net_tx": null}},
         {"id": "b2", "name": "old_tunnel", "image": "cloudflare/cloudflared:latest", "state": "exited", "health": null,
          "started_at": null, "finished_at": 1795000000.0, "exit_code": 0, "restarts": 0, "policy": "no",
-         "network": "bridge", "project": "", "service": "", "ports": [], "ips": [], "token_in_args": true, "pid": 0, "usage": null}
+         "network": "bridge", "project": "", "service": "", "ports": [], "ips": [], "token_in_args": true, "app_id": null, "web_port": null, "pid": 0, "usage": null}
       ],
       "router": {
         "container": "pi-router", "lan_if": "eth0", "wan_if": "wlan0", "lan_addr": "192.168.50.1/24", "lan_net": "192.168.50.0/24",
@@ -58,12 +58,12 @@ enum SampleSnapshot {
       ],
       "services": [
         {"name": "Web app", "project": "webapp", "source": "config", "containers": ["webapp-api-1"],
-         "tunnel": null, "minecraft": null,
+         "tunnel": null, "minecraft": null, "web_port": 8080, "app_id": null,
          "checks": [{"name": "Router health", "url": "http://127.0.0.1:8080/health", "status": 200, "latency_ms": 46.6, "ok": true}],
          "updater": {"container": "webapp-updater-1", "last_activity": 1796486900.0, "last_line": "Image pulled"}},
         {"name": "Minecraft", "project": "minecraft", "source": "config", "containers": ["mc-server"], "tunnel": "cloudflared",
          "checks": [{"name": "Admin site", "url": "http://127.0.0.1:8081/healthz", "status": 502, "latency_ms": 2.0, "ok": false}],
-         "updater": null,
+         "updater": null, "web_port": null, "app_id": null,
          "minecraft": {"port": 25566, "status_port": 25565, "level": "world", "online": true, "latency_ms": 13.1,
                        "players_online": 0, "players_max": 20, "players": [], "version": "Paper 26.2", "motd": "A Minecraft Server",
                        "server_state": "sleeping", "backup_count": 12, "backup_total_bytes": 24835462288,

@@ -2,7 +2,8 @@
 
 A native macOS app (SwiftUI) for watching a Raspberry Pi home lab over SSH: every
 Docker container, host health, the Pi router and the devices on it, the Cloudflare tunnels and the
-services behind them. There's a full "lab console" window plus a menu bar
+apps behind them. It can also install common home-lab apps (Vaultwarden, Jellyfin) and open
+any app's web interface through an SSH tunnel. There's a full "lab console" window plus a menu bar
 companion.
 
 ## Run it
@@ -67,9 +68,9 @@ Configuration lives in two places, each describing the machine it's about:
 | Where | What | How to change it |
 |---|---|---|
 | **Settings** in the app (this Mac) | SSH host, poll interval, router container (`pi-router`), ping target, public sites, alert thresholds, device names | Settings window |
-| **`~/.config/lab-monitor/services.toml`** on the Pi (optional) | Services: names, health checks, tunnel, auto-updater, and a `[service.minecraft]` section for Minecraft extras | Copy `pi/services.example.toml`, edit it, then deploy it (below) |
+| **`~/.config/lab-monitor/services.toml`** on the Pi (optional) | Apps: names, web port, health checks, tunnel, auto-updater, and a `[service.minecraft]` section for Minecraft extras | Copy `pi/services.example.toml`, edit it, then deploy it (below) |
 
-Every Docker Compose project shows up as a generic service even without the file. The file only adds detail. If it has a mistake, the app says so on the Services screen and falls back to auto-discovery.
+Every Docker Compose project shows up as a generic app even without the file. The file only adds detail. If it has a mistake, the app says so on the Apps screen and falls back to auto-discovery.
 
 ```sh
 cp pi/services.example.toml pi/services.toml   # then edit it for your Pi (it's git-ignored)
@@ -85,14 +86,20 @@ ssh raspberrypi 'mkdir -p ~/.config/lab-monitor' && scp pi/services.toml raspber
 | Pi router | Path (devices → Pi → home router → Internet), LAN throughput chart, WAN latency/loss and Wi‑Fi signal, live NAT flows, DNS lookups, firewall rules, DHCP log |
 | Devices | One card per device on the Pi's network (a game console, a laptop, anything plugged into the Pi's Ethernet port): status, address, lease, who it's talking to and what it looked up. Rename any device; new ones appear automatically |
 | Cloudflare | each tunnel's edge connections and locations, requests/min, response codes, reconnects, version vs. latest, recent warnings; public endpoint checks through Cloudflare; traffic-spike and 5xx alerts (from the `pi-watchdog` plan) |
-| Services | Minecraft (lazymc awake/sleeping, players, backups), Web app health + auto-updater, local health endpoints |
+| Apps | Every app as a tile; click one to open its web interface. Install Vaultwarden or Jellyfin in one click, then update, start / stop or uninstall them. Minecraft (lazymc awake/sleeping, players, backups), health checks and auto-updaters |
 | System | CPU/temp/memory charts, per-core load, clocks, fan, throttling, interfaces |
 | Usage | Containers ranked by CPU (share of the whole Pi), memory, disk or network, plus the top five over the last hour. Containers can also be sorted by these on the Containers screen |
 | Logs | any container, or the `cloudflared` systemd journal, with filter + follow |
 | Terminal | SSH tabs to the Pi, built on [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm). Tabs stay open while you use other screens, and reuse the app's SSH connection |
 | Alerts | active alerts by category, and a history of what was raised and cleared |
 
-Alerts that point to a fix show the command with a **Copy** button. The app never runs fixes itself. The only things it changes on the Pi are the container start/stop/restart buttons, and each one asks first.
+Alerts that point to a fix show the command with a **Copy** button. The app never runs fixes itself. The only things it changes on the Pi are the container start/stop/restart buttons and the app catalog, and each one asks first.
+
+### Apps and the SSH tunnel
+
+Catalog apps are plain Docker Compose files written to `~/lab-apps/<app>/compose.yaml` on the Pi (see `Model/AppCatalog.swift`). Their web ports are published on the Pi's `127.0.0.1` only, so nothing on your network can reach them. Clicking an app runs `ssh -N -L 127.0.0.1:<port>:127.0.0.1:<port>` (its own connection, so the app can close it) and opens `http://localhost:<port>`. Browsers treat `localhost` as a secure origin, which Vaultwarden needs. Tunnels close when Lab Monitor quits.
+
+Your own apps get a tile too. Give one a web interface with `web = <port>` in `services.toml`, or the Docker labels `dev.labmonitor.web: "<port>"` on its container. Editing an installed app's `compose.yaml` and choosing **Update** applies the change.
 
 
 ## Icon

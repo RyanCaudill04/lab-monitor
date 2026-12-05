@@ -2,7 +2,7 @@
 # to match your Pi, and deploy it to ~/.config/lab-monitor/services.toml
 # (see README). It's optional: without it, services are auto-discovered.
 #
-# Every Docker Compose project already shows up as a generic service.
+# Every Docker Compose project already shows up as an app on the Apps screen.
 # List a project here only to add a nicer name, health checks, a tunnel,
 # an auto-updater, or Minecraft details.
 #
@@ -10,6 +10,8 @@
 #   name        shown in the app
 #   project     Docker Compose project whose containers belong to it
 #   containers  optional: explicit container names instead of the project's
+#   web         optional: port on the Pi's 127.0.0.1 serving a web interface;
+#               clicking the app opens it through an SSH tunnel
 #   checks      optional: HTTP health checks, run from the Pi itself
 #   tunnel      optional: cloudflared container serving it (defaults to the
 #               tunnel in the same Compose project, if there is one)
@@ -20,6 +22,7 @@
 [[service]]
 name = "Web app"
 project = "webapp"
+web = 8080
 checks = [
   { name = "Router health", url = "http://127.0.0.1:8080/health" },
 ]
@@ -29,6 +32,7 @@ updater = "webapp-updater-1"
 name = "Minecraft"
 project = "minecraft"
 tunnel = "cloudflared"
+web = 8082                       # the play site
 checks = [
   { name = "Admin site", url = "http://127.0.0.1:8081/healthz" },
   { name = "Play site", url = "http://127.0.0.1:8082/" },

@@ -105,6 +105,17 @@ class Services(unittest.TestCase):
         self.assertEqual(plans[0]["containers"], ["webapp-api-1", "webapp-updater-1"])
         self.assertEqual(len(plans[0]["checks"]), 1, "checks without a url are ignored")
 
+    def test_catalog_app_is_recognised_with_its_web_port(self):
+        ctrs = self.CTRS + [{"name": "vaultwarden", "project": "vaultwarden", "app_id": "vaultwarden", "web_port": 8222}]
+        plans = collector.plan_services([], ctrs, router_container="pi-router")
+        vw = next(p for p in plans if p["name"] == "vaultwarden")
+        self.assertEqual((vw["source"], vw["app_id"], vw["web_port"]), ("catalog", "vaultwarden", 8222))
+
+    def test_web_port_from_services_file(self):
+        configured = [{"name": "Web app", "project": "webapp", "web": 8080}]
+        plans = collector.plan_services(configured, self.CTRS, router_container="pi-router")
+        self.assertEqual(plans[0]["web_port"], 8080)
+
     @unittest.skipUnless(importlib.util.find_spec("tomllib"), "tomllib needs Python 3.11+")
     def test_services_file(self):
         with tempfile.TemporaryDirectory() as d:

@@ -6,7 +6,7 @@ enum NavSection: String, CaseIterable, Identifiable {
     case router = "Pi router"
     case devices = "Devices"
     case cloudflare = "Cloudflare"
-    case services = "Services"
+    case apps = "Apps"
     case containers = "Containers"
     case usage = "Usage"
     case system = "System"
@@ -21,7 +21,7 @@ enum NavSection: String, CaseIterable, Identifiable {
         case .router: return "wifi.router"
         case .devices: return "display.2"
         case .cloudflare: return "cloud"
-        case .services: return "gamecontroller"
+        case .apps: return "square.grid.3x3"
         case .containers: return "shippingbox"
         case .usage: return "chart.bar.xaxis"
         case .system: return "cpu"
@@ -75,7 +75,7 @@ struct ContentView: View {
             case .router: RouterView()
             case .devices: DevicesView()
             case .cloudflare: CloudflareView()
-            case .services: ServicesView()
+            case .apps: AppsView()
             case .containers: ContainersView()
             case .usage: UsageView()
             case .system: SystemView()
@@ -117,7 +117,7 @@ struct Sidebar: View {
             row(.devices)
             row(.cloudflare)
             heading("On the Pi")
-            row(.services)
+            row(.apps)
             row(.containers)
             row(.usage)
             row(.system)
@@ -195,7 +195,7 @@ struct Sidebar: View {
         case .alerts: cat = Alert.Category.allCases
         case .router: cat = [.router]
         case .cloudflare: cat = [.cloudflare, .security]
-        case .services: cat = [.services]
+        case .apps: cat = [.services]
         case .containers: cat = [.containers]
         default: return (0, .off)
         }

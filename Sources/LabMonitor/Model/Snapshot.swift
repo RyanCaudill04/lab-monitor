@@ -18,7 +18,7 @@ struct Snapshot: Decodable {
     let errors: [String]
 
     /// The collector output version this app understands (collector.py SCHEMA).
-    static let expectedSchema = 3
+    static let expectedSchema = 4
 
     var date: Date { Date(timeIntervalSince1970: t) }
 
@@ -150,6 +150,9 @@ struct Container: Decodable, Identifiable {
     let ips: [String]
     let tokenInArgs: Bool
     let pid: Int?
+    /// Set for apps installed from Lab Monitor's catalog (container labels).
+    let appId: String?
+    let webPort: Int?
     /// Kernel counters for a running container (nil when stopped).
     let usage: ContainerUsage?
 
@@ -324,12 +327,16 @@ struct TunnelMetrics: Decodable {
 struct Service: Decodable, Identifiable {
     let name: String
     let project: String?
-    let source: String            // "config" | "discovered"
+    let source: String            // "config" | "catalog" | "discovered"
     let containers: [String]
     let tunnel: String?
     let checks: [HTTPCheck]
     let updater: Updater?
     let minecraft: Minecraft?
+    /// Port on the Pi (127.0.0.1) serving its web interface, if it has one.
+    let webPort: Int?
+    /// Catalog id when installed from Lab Monitor's catalog.
+    let appId: String?
     var id: String { name }
     var isDiscovered: Bool { source == "discovered" }
 }

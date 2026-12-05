@@ -18,7 +18,7 @@ struct MenuBarView: View {
                                   value: t.isConnected ? String(format: "%.0f req/min", monitor.history.last(Metric.tunnelReq(t.name)) ?? 0) : "Not connected")
                     }
                 }
-                section("Services") {
+                section("Apps") {
                     ForEach(s.services) { StatusRow(level: $0.level(in: s), name: $0.name, value: $0.summary(in: s)) }
                 }
                 if !monitor.problems.isEmpty {

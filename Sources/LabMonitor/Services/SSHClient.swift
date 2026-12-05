@@ -47,6 +47,16 @@ struct SSHClient {
         connectionSharing + ["-t", host]
     }
 
+    /// For an app tunnel: forward 127.0.0.1:<local> on this Mac to 127.0.0.1:<remote> on the Pi.
+    /// Both ends are loopback only, so nothing is opened up on either network.
+    /// The tunnel gets its own connection (no ControlPath): through a shared master, ssh would
+    /// hand the forward to the master and exit, so it couldn't be tracked or closed.
+    static func forwardArguments(host: String, localPort: Int, remotePort: Int) -> [String] {
+        ["-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes", "-o", "ControlPath=none",
+         "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=10",
+         "-N", "-L", "127.0.0.1:\(localPort):127.0.0.1:\(remotePort)", host]
+    }
+
     /// Runs `command` on the Pi, optionally piping `input` to its stdin.
     /// Cancelling the calling task kills ssh; so does running past `timeout`.
     func run(_ command: String, input: Data? = nil, timeout: TimeInterval = 25) async throws -> Data {
