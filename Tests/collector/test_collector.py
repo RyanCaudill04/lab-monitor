@@ -105,11 +105,31 @@ class Services(unittest.TestCase):
         self.assertEqual(plans[0]["containers"], ["webapp-api-1", "webapp-updater-1"])
         self.assertEqual(len(plans[0]["checks"]), 1, "checks without a url are ignored")
 
-    def test_catalog_app_is_recognised_with_its_web_port(self):
-        ctrs = self.CTRS + [{"name": "vaultwarden", "project": "vaultwarden", "app_id": "vaultwarden", "web_port": 8222}]
-        plans = collector.plan_services([], ctrs, router_container="pi-router")
-        vw = next(p for p in plans if p["name"] == "vaultwarden")
-        self.assertEqual((vw["source"], vw["app_id"], vw["web_port"]), ("catalog", "vaultwarden", 8222))
+    def test_installed_app_claims_the_containers_in_its_folder(self):
+        with tempfile.TemporaryDirectory() as apps:
+            lab = os.path.join(apps, "vaultwarden", ".lab")
+            os.makedirs(lab)
+            with open(os.path.join(lab, "app.json"), "w") as f:
+                f.write('{"name": "Vaultwarden", "web_port": 8222, "symbol": "lock.shield.fill"}')
+            for cmd, text in [("update", "set -e\ndocker compose pull\n"), ("uninstall", ""), ("start", "")]:
+                with open(os.path.join(lab, cmd + ".sh"), "w") as f:
+                    f.write(text)
+            installed = collector.load_lab_apps(apps)
+            self.assertEqual([(a["id"], a["commands"]) for a in installed], [("vaultwarden", ["update"])])
+
+            ctrs = self.CTRS + [{"name": "vaultwarden", "project": "vaultwarden",
+                                 "workdir": os.path.join(apps, "vaultwarden")}]
+            plans = collector.plan_services([], ctrs, "pi-router", installed)
+            vw = [p for p in plans if p["containers"] == ["vaultwarden"]]
+            self.assertEqual(len(vw), 1, "the project isn't listed again as discovered")
+            self.assertEqual((vw[0]["name"], vw[0]["source"], vw[0]["web_port"]), ("Vaultwarden", "installed", 8222))
+            self.assertEqual(vw[0]["checks"][0]["url"], "http://127.0.0.1:8222/")
+
+    def test_folder_without_a_manifest_is_not_an_app(self):
+        with tempfile.TemporaryDirectory() as apps:
+            os.makedirs(os.path.join(apps, "leftover-data"))
+            self.assertEqual(collector.load_lab_apps(apps), [])
+            self.assertEqual(collector.load_lab_apps(os.path.join(apps, "missing")), [])
 
     def test_web_port_from_services_file(self):
         configured = [{"name": "Web app", "project": "webapp", "web": 8080}]

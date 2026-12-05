@@ -29,11 +29,12 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
 # ---------------------------------------------------------------- settings --
-SCHEMA = 4  # bump whenever the JSON shape changes; the app refuses a mismatch
+SCHEMA = 5  # bump whenever the JSON shape changes; the app refuses a mismatch
 DEFAULTS = {  # overridden by the app's settings argument
     "router_container": "pi-router",
     "ping_target": "1.1.1.1",
     "services_file": "~/.config/lab-monitor/services.toml",
+    "apps_dir": "~/lab-apps",
 }
 CONFIG = dict(DEFAULTS)
 CLOUDFLARED_PORTS = range(20241, 20246)  # cloudflared's default metrics ports
@@ -220,8 +221,9 @@ INSPECT_FMT = (
     '"policy":{{json .HostConfig.RestartPolicy.Name}},"network":{{json .HostConfig.NetworkMode}},'
     '"project":{{json (index .Config.Labels "com.docker.compose.project")}},'
     '"service":{{json (index .Config.Labels "com.docker.compose.service")}},'
-    # Apps installed from Lab Monitor's catalog label themselves with an id and their web port
-    '"app_id":{{json (index .Config.Labels "dev.labmonitor.app")}},'
+    # where its compose file lives, to tie it to an app installed in ~/lab-apps
+    '"workdir":{{json (index .Config.Labels "com.docker.compose.project.working_dir")}},'
+    # any container can name its web port with a label
     '"web_label":{{json (index .Config.Labels "dev.labmonitor.web")}},'
     '"ports":{{json .NetworkSettings.Ports}},'
     '"ips":[{{range $k, $v := .NetworkSettings.Networks}}{{json $v.IPAddress}},{{end}}""],'
@@ -241,7 +243,6 @@ def containers():
         except Exception:
             continue
         c["name"] = c["name"].lstrip("/")
-        c["app_id"] = c.get("app_id") or None
         c["web_port"] = to_int(c.pop("web_label", None))
         c["ips"] = [i for i in c.get("ips", []) if i]
         c["started_at"] = iso_to_epoch(c.pop("started"))
@@ -562,9 +563,33 @@ def load_services_file(path):
         return [], info
 
 
-def plan_services(configured, ctrs, router_container):
-    """Configured services first, then one generic service per Compose project nobody listed.
-    The router's own project is left out: it has its own screen."""
+APP_COMMANDS = ("update", "uninstall", "start", "stop")
+
+
+def load_lab_apps(apps_dir):
+    """Apps installed by Lab Monitor: each ~/lab-apps/<id>/.lab/app.json, plus which of its
+    command scripts exist. Only names are reported, never the commands themselves."""
+    apps_dir = os.path.expanduser(apps_dir)
+    apps = []
+    for app_id in sorted(os.listdir(apps_dir)) if os.path.isdir(apps_dir) else []:
+        lab = os.path.join(apps_dir, app_id, ".lab")
+        try:
+            with open(os.path.join(lab, "app.json")) as f:
+                meta = json.load(f)
+        except Exception:
+            continue
+        apps.append({
+            "id": app_id, "folder": os.path.realpath(os.path.join(apps_dir, app_id)),
+            "name": str(meta.get("name") or app_id), "about": meta.get("summary"), "symbol": meta.get("symbol"),
+            "web_port": to_int(meta.get("web_port")),
+            "commands": [c for c in APP_COMMANDS if read(os.path.join(lab, c + ".sh")).strip()],
+        })
+    return apps
+
+
+def plan_services(configured, ctrs, router_container, lab_apps=()):
+    """Configured services first, then apps installed in ~/lab-apps, then one generic service
+    per Compose project nobody listed. The router's own project is left out: it has its own screen."""
     by_project = {}
     for c in ctrs:
         if c.get("project"):
@@ -585,19 +610,25 @@ def plan_services(configured, ctrs, router_container):
             "updater": svc.get("updater"),
             "minecraft": svc.get("minecraft"),
             "web_port": to_int(svc.get("web")),
-            "app_id": None,
+            "app": None,
         })
+    for app in lab_apps:
+        # Its containers are the ones whose compose file lives in the app's folder.
+        mine = [c for c in ctrs if c.get("workdir") and
+                (os.path.realpath(c["workdir"]) + "/").startswith(app["folder"] + "/")]
+        claimed.update(c.get("project") for c in mine)
+        web = app["web_port"]
+        plans.append({"name": app["name"], "project": None, "source": "installed",
+                      "containers": sorted(c["name"] for c in mine), "tunnel": None, "updater": None, "minecraft": None,
+                      "checks": [{"name": "Web interface", "url": f"http://127.0.0.1:{web}/"}] if web else [],
+                      "web_port": web, "app": app})
     labels = {c["name"]: c for c in ctrs}
     for project, names in sorted(by_project.items()):
         if project not in claimed and project != router_project:
-            # A catalog app names itself and its web port through container labels.
-            app = next((labels[n] for n in names if labels.get(n, {}).get("app_id")), None)
-            plans.append({"name": project, "project": project, "source": "catalog" if app else "discovered",
+            plans.append({"name": project, "project": project, "source": "discovered",
                           "containers": sorted(names), "checks": [], "tunnel": None,
-                          "updater": None, "minecraft": None,
-                          "web_port": app.get("web_port") if app else None,
-                          "app_id": app.get("app_id") if app else None})
-    # A configured service with no `web =` line can still pick up a web label.
+                          "updater": None, "minecraft": None, "web_port": None, "app": None})
+    # A service with no web port of its own can still pick one up from a container label.
     for p in plans:
         if p["web_port"] is None:
             p["web_port"] = next((labels[n].get("web_port") for n in p["containers"] if labels.get(n, {}).get("web_port")), None)
@@ -611,10 +642,12 @@ def check_http(check):
 
 
 def run_service(plan):
+    app = plan["app"] or {}
     return {
         "name": plan["name"], "project": plan["project"], "source": plan["source"],
-        "containers": plan["containers"], "tunnel": plan["tunnel"],
-        "web_port": plan["web_port"], "app_id": plan["app_id"],
+        "containers": plan["containers"], "tunnel": plan["tunnel"], "web_port": plan["web_port"],
+        "app_id": app.get("id"), "about": app.get("about"), "symbol": app.get("symbol"),
+        "commands": app.get("commands", []),
         "checks": [check_http(c) for c in plan["checks"]],
         "updater": updater(plan["updater"]) if plan["updater"] else None,
         "minecraft": minecraft(plan["minecraft"]) if plan["minecraft"] else None,
@@ -625,7 +658,7 @@ def services(ctrs):
     configured, info = load_services_file(CONFIG["services_file"])
     if info["error"]:
         ERRORS.append(f"services file: {info['error']}")
-    plans = plan_services(configured, ctrs, CONFIG["router_container"])
+    plans = plan_services(configured, ctrs, CONFIG["router_container"], load_lab_apps(CONFIG["apps_dir"]))
     with ThreadPoolExecutor(8) as ex:
         return list(ex.map(run_service, plans)), info
 

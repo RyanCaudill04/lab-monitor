@@ -135,14 +135,18 @@ final class Monitor {
     }
 
     /// The collector ships inside the app and is streamed to the Pi each poll.
-    static let collectorScript: Data = {
+    static let collectorScript = script("collector")
+    /// Streamed to the Pi to install an app (see AppManager).
+    static let installerScript = script("installer")
+
+    private static func script(_ name: String) -> Data {
         // In the .app bundle it's in Contents/Resources; under `swift run` it's in the SwiftPM resource bundle.
-        if let url = Bundle.main.url(forResource: "collector", withExtension: "py"),
+        if let url = Bundle.main.url(forResource: name, withExtension: "py"),
            let data = try? Data(contentsOf: url) { return data }
-        if let url = Bundle.module.url(forResource: "collector", withExtension: "py"),
+        if let url = Bundle.module.url(forResource: name, withExtension: "py"),
            let data = try? Data(contentsOf: url) { return data }
-        fatalError("collector.py missing from the app bundle")
-    }()
+        fatalError("\(name).py missing from the app bundle")
+    }
 
     // MARK: - Alerts
 

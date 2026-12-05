@@ -1,18 +1,18 @@
 import SwiftUI
 
 /// Your apps as tiles. Clicking one opens it in your browser through an SSH tunnel.
-/// Below them, catalog apps you can install on the Pi in one click.
+/// Below them, presets and a custom app you can install on the Pi.
 struct AppsView: View {
     @Environment(Monitor.self) private var monitor
     @Environment(AppManager.self) private var apps
-    @State private var installing: CatalogApp?
+    @State private var draft: AppRecipe?
 
     private let columns = [GridItem(.adaptive(minimum: 250), spacing: 14)]
 
     var body: some View {
         if let s = monitor.snapshot {
             let installed = Set(s.services.compactMap(\.appId))
-            let available = AppCatalog.all.filter { !installed.contains($0.id) }
+            let presets = AppPresets.all.filter { !installed.contains($0.id) }
             @Bindable var apps = apps
 
             Page(title: "Apps", subtitle: subtitle(s)) {
@@ -25,19 +25,13 @@ struct AppsView: View {
                 LazyVGrid(columns: columns, alignment: .leading, spacing: 14) {
                     ForEach(s.services) { AppTile(service: $0, snapshot: s) }
                 }
-                if !available.isEmpty {
-                    Text("Add apps").font(Theme.panelTitle).padding(.top, 6)
-                    LazyVGrid(columns: columns, alignment: .leading, spacing: 14) {
-                        ForEach(available) { app in CatalogTile(app: app) { installing = app } }
-                    }
+                Text("Add apps").font(Theme.panelTitle).padding(.top, 6)
+                LazyVGrid(columns: columns, alignment: .leading, spacing: 14) {
+                    ForEach(presets) { preset in AddAppTile(recipe: preset) { draft = preset } }
+                    AddAppTile(recipe: nil) { draft = AppRecipe() }
                 }
             }
-            .confirmationDialog(installing.map { "Install \($0.name)?" } ?? "", isPresented: Binding(
-                get: { installing != nil }, set: { if !$0 { installing = nil } }), presenting: installing) { app in
-                Button("Install") { Task { await self.apps.install(app) } }
-            } message: { app in
-                Text("Runs on your Pi in ~/lab-apps/\(app.id), using \(app.memory) of memory. It's only reachable from this Mac, through Lab Monitor.")
-            }
+            .sheet(item: $draft) { InstallSheet(recipe: $0, taken: installed) }
             .alert(apps.notice?.title ?? "", isPresented: Binding(
                 get: { apps.notice != nil }, set: { if !$0 { apps.notice = nil } })) {
                 Button("OK") {}
@@ -47,8 +41,7 @@ struct AppsView: View {
 
     private func subtitle(_ s: Snapshot) -> String {
         if let error = s.servicesConfig.error { return "services.toml couldn't be read: \(error)" }
-        let n = s.services.count
-        return "\(Fmt.count(n, "app")) on the Pi. Click one to open it."
+        return "\(Fmt.count(s.services.count, "app")) on the Pi. Click one to open it."
     }
 }
 
@@ -62,18 +55,23 @@ private struct AppTile: View {
     @State private var removing = false
     @State private var openError: String?
 
-    private var catalog: CatalogApp? { AppCatalog.app(service.appId) }
-    private var name: String { catalog?.name ?? service.name }
-    private var running: Bool { service.containerList(in: snapshot).contains(where: \.isRunning) }
+    /// Containers decide, or for an app without any, whether its web interface answers.
+    private var running: Bool {
+        let ctrs = service.containerList(in: snapshot)
+        return ctrs.isEmpty ? service.checks.contains(where: \.ok) : ctrs.contains(where: \.isRunning)
+    }
+    private var canStartStop: Bool {
+        !service.containers.isEmpty || service.commands.contains("start") || service.commands.contains("stop")
+    }
 
     var body: some View {
-        let busy = apps.isBusy(service.appId ?? service.name) ?? apps.isBusy(service.name)
+        let busy = apps.isBusy(service.appId ?? service.name)
         ZStack(alignment: .topTrailing) {
             Button(action: open) {
                 VStack(alignment: .leading, spacing: 10) {
                     IconTile(symbol: symbol, size: 44)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(name).font(.system(size: 16, weight: .semibold)).lineLimit(1)
+                        Text(service.name).font(.system(size: 16, weight: .semibold)).lineLimit(1)
                         Text(busy ?? service.summary(in: snapshot)).font(Theme.label).foregroundStyle(.secondary).lineLimit(2)
                     }
                     Spacer(minLength: 0)
@@ -90,23 +88,21 @@ private struct AppTile: View {
             }
             .buttonStyle(.plain)
             .disabled(service.webPort == nil || busy != nil)
-            .help(service.webPort == nil ? "This app has no web interface" : "Open \(name) in your browser")
+            .help(service.webPort == nil ? "This app has no web interface" : "Open \(service.name) in your browser")
 
             HStack(spacing: 6) {
                 if busy != nil { ProgressView().controlSize(.small) }
-                menu
+                menu.disabled(busy != nil)
             }
             .padding(12)
         }
-        .confirmationDialog("Uninstall \(name)?", isPresented: $removing) {
-            if let app = catalog {
-                Button("Uninstall, keep its data") { Task { await apps.uninstall(app, deleteData: false) } }
-                Button("Uninstall and delete its data", role: .destructive) { Task { await apps.uninstall(app, deleteData: true) } }
-            }
+        .confirmationDialog("Uninstall \(service.name)?", isPresented: $removing) {
+            Button("Uninstall, keep its data") { Task { await apps.uninstall(service, deleteData: false) } }
+            Button("Uninstall and delete its data", role: .destructive) { Task { await apps.uninstall(service, deleteData: true) } }
         } message: {
-            Text("Its data in ~/lab-apps/\(service.appId ?? "") can be kept for a reinstall, or deleted for good.")
+            Text("Runs its uninstall command. Its folder ~/lab-apps/\(service.appId ?? "") can be kept for a reinstall, or deleted for good.")
         }
-        .alert("Couldn't open \(name)", isPresented: Binding(get: { openError != nil }, set: { if !$0 { openError = nil } })) {
+        .alert("Couldn't open \(service.name)", isPresented: Binding(get: { openError != nil }, set: { if !$0 { openError = nil } })) {
             Button("OK") {}
         } message: { Text(openError ?? "") }
     }
@@ -114,12 +110,12 @@ private struct AppTile: View {
     private var menu: some View {
         Menu {
             if service.webPort != nil { Button("Open in Browser", action: open) }
-            if !service.containers.isEmpty {
+            if canStartStop {
                 Button(running ? "Stop" : "Start") { Task { await apps.setRunning(service, !running) } }
             }
-            if let app = catalog {
+            if service.appId != nil {
                 Divider()
-                Button("Update") { Task { await apps.update(app) } }
+                if service.commands.contains("update") { Button("Update") { Task { await apps.update(service) } } }
                 Button("Uninstall…", role: .destructive) { removing = true }
             }
         } label: {
@@ -128,11 +124,11 @@ private struct AppTile: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
-        .accessibilityLabel("\(name) actions")
+        .accessibilityLabel("\(service.name) actions")
     }
 
     private var symbol: String {
-        if let app = catalog { return app.symbol }
+        if let symbol = service.symbol { return symbol }
         if service.minecraft != nil { return "gamecontroller.fill" }
         return service.webPort != nil ? "globe" : "square.stack.3d.up.fill"
     }
@@ -151,29 +147,33 @@ private struct AppTile: View {
     }
 }
 
-/// A catalog app that isn't installed yet.
-private struct CatalogTile: View {
+/// A preset that isn't installed yet, or (with no recipe) the tile for a custom app.
+private struct AddAppTile: View {
     @Environment(AppManager.self) private var apps
-    var app: CatalogApp
+    var recipe: AppRecipe?
     var install: () -> Void
 
     var body: some View {
-        let busy = apps.isBusy(app.id)
+        let busy = recipe.flatMap { apps.isBusy($0.id) }
         VStack(alignment: .leading, spacing: 10) {
-            IconTile(symbol: app.symbol, size: 44)
+            IconTile(symbol: recipe?.symbol ?? "plus", size: 44)
             VStack(alignment: .leading, spacing: 3) {
-                Text(app.name).font(.system(size: 16, weight: .semibold))
-                Text(app.summary).font(Theme.label).foregroundStyle(.secondary).lineLimit(2)
+                Text(recipe?.name ?? "Custom app").font(.system(size: 16, weight: .semibold))
+                Text(recipe?.summary ?? "Install anything from a download URL and your own setup commands.")
+                    .font(Theme.label).foregroundStyle(.secondary).lineLimit(2)
             }
             Spacer(minLength: 0)
             HStack {
-                Text("Uses \(app.memory)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                if let memory = recipe?.memory {
+                    Text("Uses \(memory)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
                 Spacer()
                 if let busy {
                     ProgressView().controlSize(.small)
                     Text(busy).font(.caption)
                 } else {
-                    Button("Install", action: install).buttonStyle(.borderedProminent).controlSize(.small)
+                    Button(recipe == nil ? "Set Up…" : "Install…", action: install)
+                        .buttonStyle(.borderedProminent).controlSize(.small)
                 }
             }
         }

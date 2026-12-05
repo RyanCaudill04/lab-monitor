@@ -1,13 +1,14 @@
 import Foundation
 import Observation
 
-/// Installs, updates, starts, stops and removes apps on the Pi. Every action is one
-/// visible `docker` / `docker compose` command over SSH, then a refresh.
+/// Installs and manages apps on the Pi. Installing streams `installer.py` with the recipe;
+/// everything else runs the app's own scripts in ~/lab-apps/<id>/.lab (or plain `docker`
+/// for containers), then refreshes.
 @MainActor
 @Observable
 final class AppManager {
     private let monitor: Monitor
-    /// What's happening to each app right now ("Installing…"), keyed by app or service name.
+    /// What's happening to each app right now ("Updating…"), keyed by app id or service name.
     private(set) var busy: [String: String] = [:]
     /// A message to show once, e.g. an error or first-run instructions.
     var notice: Notice?
@@ -20,48 +21,65 @@ final class AppManager {
 
     init(monitor: Monitor) { self.monitor = monitor }
 
-    func install(_ app: CatalogApp) async {
-        let folders = ([app.folder] + app.extraFolders).map { "\"\($0)\"" }.joined(separator: " ")
-        let command = "mkdir -p \(folders) && cat > \"\(app.folder)/compose.yaml\" && cd \"\(app.folder)\" && docker compose up -d --quiet-pull 2>&1"
-        if await run(app.id, "Installing…", command, input: Data(app.compose.utf8)) {
-            notice = Notice(title: "\(app.name) is installed", message: app.firstRun)
-        }
-    }
-
-    /// Pulls the newest image and recreates the app (also applies edits to its compose.yaml).
-    func update(_ app: CatalogApp) async {
-        _ = await run(app.id, "Updating…", "cd \"\(app.folder)\" && docker compose pull --quiet && docker compose up -d 2>&1")
-    }
-
-    /// Stops and removes the app's containers. With `deleteData`, its folder goes too.
-    /// The folder is removed through Docker because containers may have written root-owned files.
-    func uninstall(_ app: CatalogApp, deleteData: Bool) async {
-        var command = "cd \"\(app.folder)\" && docker compose down 2>&1"
-        if deleteData {
-            command += " && docker run --rm -v \"$HOME/lab-apps:/apps\" alpine rm -rf \"/apps/\(app.id)\""
-        }
-        _ = await run(app.id, "Removing…", command)
-    }
-
-    func setRunning(_ service: Service, _ running: Bool) async {
-        guard !service.containers.isEmpty else { return }
-        let names = service.containers.map(shellQuote).joined(separator: " ")
-        _ = await run(service.name, running ? "Starting…" : "Stopping…", "docker \(running ? "start" : "stop") \(names) 2>&1")
-    }
-
     func isBusy(_ key: String) -> String? { busy[key] }
 
-    @discardableResult
-    private func run(_ key: String, _ label: String, _ command: String, input: Data? = nil) async -> Bool {
+    /// Throws with the installer's output when a step fails, so the install form can show it.
+    func install(_ recipe: AppRecipe) async throws {
+        busy[recipe.id] = "Installing…"
+        defer { busy[recipe.id] = nil }
+        let json = String(decoding: try JSONEncoder().encode(recipe), as: UTF8.self)
+        do {
+            _ = try await monitor.ssh.run("python3 - \(shellQuote(json))", input: Monitor.installerScript, timeout: 3600)
+        } catch {
+            await monitor.poll()   // a failed setup still leaves the app installed
+            throw error
+        }
+        await monitor.poll()
+        if let note = recipe.firstRun { notice = Notice(title: "\(recipe.name) is installed", message: note) }
+    }
+
+    func update(_ service: Service) async {
+        guard let id = service.appId else { return }
+        await run(id, "Updating…", "cd \(folder(id)) && sh .lab/update.sh 1>&2")
+    }
+
+    /// Uses the app's start/stop commands if it has them, otherwise starts or stops its containers.
+    func setRunning(_ service: Service, _ running: Bool) async {
+        let command = running ? "start" : "stop"
+        let label = running ? "Starting…" : "Stopping…"
+        if let id = service.appId, service.commands.contains(command) {
+            await run(id, label, "cd \(folder(id)) && sh .lab/\(command).sh 1>&2")
+        } else if !service.containers.isEmpty {
+            let names = service.containers.map(shellQuote).joined(separator: " ")
+            await run(service.appId ?? service.name, label, "docker \(command) \(names) 1>&2")
+        }
+    }
+
+    /// Runs the app's uninstall command, then removes its .lab folder (so it's no longer an app)
+    /// or, with `deleteData`, the whole folder. That goes through Docker when it can, because
+    /// containers may have written root-owned files.
+    func uninstall(_ service: Service, deleteData: Bool) async {
+        guard let id = service.appId else { return }
+        var command = "cd \(folder(id)) && if [ -s .lab/uninstall.sh ]; then sh .lab/uninstall.sh 1>&2; fi"
+        if deleteData {
+            command += " && cd .. && { docker run --rm -v \"$HOME/lab-apps:/apps\" alpine rm -rf /apps/\(shellQuote(id)) 1>&2 || rm -rf \(shellQuote(id)); }"
+        } else {
+            command += " && rm -rf .lab"
+        }
+        await run(id, "Removing…", command)
+    }
+
+    private func folder(_ id: String) -> String { "\"$HOME/lab-apps/\"\(shellQuote(id))" }
+
+    /// Commands send their output to stderr, so a failure's message carries it.
+    private func run(_ key: String, _ label: String, _ command: String) async {
         busy[key] = label
         defer { busy[key] = nil }
         do {
-            _ = try await monitor.ssh.run(command, input: input, timeout: 900)   // image pulls can be slow
-            await monitor.poll()
-            return true
+            _ = try await monitor.ssh.run(command, timeout: 1800)   // image pulls can be slow
         } catch {
             notice = Notice(title: "That didn't work", message: redactSecrets(error.localizedDescription))
-            return false
         }
+        await monitor.poll()
     }
 }

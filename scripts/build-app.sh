@@ -13,7 +13,7 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/LabMonitor"
 # The app streams this to the Pi on every poll.
-cp Sources/LabMonitor/Resources/collector.py "$APP/Contents/Resources/collector.py"
+cp Sources/LabMonitor/Resources/collector.py Sources/LabMonitor/Resources/installer.py "$APP/Contents/Resources/"
 
 # App icon: Assets/AppIcon.svg -> every size macOS needs -> AppIcon.icns
 swift scripts/render-icon.swift Assets/AppIcon.svg build/AppIcon.iconset

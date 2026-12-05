@@ -41,6 +41,11 @@ enum SnapshotExporter {
                 .background(Theme.panel)   // the real menu bar panel draws its own material here
             await render(menu, size: NSSize(width: 360, height: 640), appearance: appearance,
                          to: dir.appendingPathComponent("menubar-\(suffix).png"), fitHeight: true)
+            for (recipe, name) in [(AppPresets.jellyfin, "install-preset"), (AppRecipe(), "install-custom")] {
+                let sheet = InstallSheet(recipe: recipe, taken: []).environment(apps)
+                await render(sheet, size: NSSize(width: 560, height: 700), appearance: appearance,
+                             to: dir.appendingPathComponent("\(name)-\(suffix).png"))
+            }
         }
         print("Snapshots written to \(dir.path)")
         exit(0)

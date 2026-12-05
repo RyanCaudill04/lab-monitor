@@ -15,7 +15,7 @@ final class SnapshotTests: XCTestCase {
     }
 
     func testSchemaMismatchIsAClearError() {
-        let old = Data(SampleSnapshot.json.replacingOccurrences(of: "\"schema\": 4", with: "\"schema\": 1").utf8)
+        let old = Data(SampleSnapshot.json.replacingOccurrences(of: "\"schema\": \(Snapshot.expectedSchema)", with: "\"schema\": 1").utf8)
         XCTAssertThrowsError(try Snapshot.decode(old)) { error in
             XCTAssertTrue(error.localizedDescription.contains("format 1"), error.localizedDescription)
         }
@@ -157,16 +157,32 @@ final class UsageTests: XCTestCase {
     }
 }
 
-final class AppCatalogTests: XCTestCase {
-    func testCatalogAppsAreOnlyReachableThroughTheTunnel() {
-        for app in AppCatalog.all {
-            XCTAssertTrue(app.compose.contains("\"127.0.0.1:\(app.webPort):"), "\(app.id) must bind its web port to loopback only")
-            XCTAssertFalse(app.compose.range(of: #"- "\d+:\d+""#, options: .regularExpression) != nil, "\(app.id) publishes a port on all interfaces")
-            XCTAssertTrue(app.compose.contains("dev.labmonitor.app: \(app.id)"))
-            XCTAssertTrue(app.compose.contains("dev.labmonitor.web: \"\(app.webPort)\""))
+final class AppRecipeTests: XCTestCase {
+    func testPresetsAreOnlyReachableThroughTheTunnel() {
+        for app in AppPresets.all {
+            let port = try! XCTUnwrap(app.webPort)
+            XCTAssertTrue(app.setup.contains("\"127.0.0.1:\(port):"), "\(app.id) must bind its web port to loopback only")
+            XCTAssertNil(app.setup.range(of: #"- "\d+:\d+""#, options: .regularExpression), "\(app.id) publishes a port on all interfaces")
+            XCTAssertTrue(AppRecipe.isValidID(app.id))
+            XCTAssertFalse(app.update.isEmpty || app.uninstall.isEmpty)
         }
-        XCTAssertEqual(Set(AppCatalog.all.map(\.id)).count, AppCatalog.all.count, "ids are unique")
-        XCTAssertEqual(Set(AppCatalog.all.map(\.webPort)).count, AppCatalog.all.count, "ports are unique")
+        XCTAssertEqual(Set(AppPresets.all.map(\.id)).count, AppPresets.all.count, "ids are unique")
+        XCTAssertEqual(Set(AppPresets.all.compactMap(\.webPort)).count, AppPresets.all.count, "ports are unique")
+    }
+
+    func testSlugMakesAValidFolderName() {
+        XCTAssertEqual(AppRecipe.slug("My App 2"), "my-app-2")
+        XCTAssertEqual(AppRecipe.slug("  Home—Assistant!! "), "home-assistant")
+        XCTAssertTrue(AppRecipe.isValidID(AppRecipe.slug("Uptime Kuma")))
+        XCTAssertFalse(AppRecipe.isValidID("../etc"))
+        XCTAssertFalse(AppRecipe.isValidID("-leading"))
+    }
+
+    func testRecipeSentToThePiHasOnlyInstallFields() throws {
+        let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(AppPresets.vaultwarden)) as! [String: Any]
+        XCTAssertEqual(json["web_port"] as? Int, 8222)
+        XCTAssertNil(json["memory"])
+        XCTAssertNil(json["firstRun"])
     }
 }
 

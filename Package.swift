@@ -13,7 +13,7 @@ let package = Package(
             name: "LabMonitor",
             dependencies: ["SwiftTerm"],
             path: "Sources/LabMonitor",
-            resources: [.copy("Resources/collector.py")],
+            resources: [.copy("Resources/collector.py"), .copy("Resources/installer.py")],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .testTarget(

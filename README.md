@@ -2,8 +2,8 @@
 
 A native macOS app (SwiftUI) for watching a Raspberry Pi home lab over SSH: every
 Docker container, host health, the Pi router and the devices on it, the Cloudflare tunnels and the
-apps behind them. It can also install common home-lab apps (Vaultwarden, Jellyfin) and open
-any app's web interface through an SSH tunnel. There's a full "lab console" window plus a menu bar
+apps behind them. It can also install apps (from a preset like Vaultwarden, or any download URL plus your own
+setup commands) and open any app's web interface through an SSH tunnel. There's a full "lab console" window plus a menu bar
 companion.
 
 ## Run it
@@ -48,7 +48,7 @@ You don't need anything on the Pi beyond SSH: the app uses a `Host raspberrypi` 
 └─────────────────────────────┘            └───────────────────────────────────────┘
 ```
 
-- **`Sources/LabMonitor/Resources/collector.py`**: the only code that runs on the Pi. It's streamed over SSH on every poll, so updating the app updates the collector, and it prints one JSON snapshot. It **never** outputs container environment variables or command lines (your API keys and tunnel tokens live there), and it scrubs token-shaped strings from log lines. Its parsers are plain functions with tests in `Tests/collector`.
+- **`Sources/LabMonitor/Resources/collector.py`**: the code that runs on the Pi each poll. It's streamed over SSH on every poll, so updating the app updates the collector, and it prints one JSON snapshot. It **never** outputs container environment variables or command lines (your API keys and tunnel tokens live there), and it scrubs token-shaped strings from log lines. Its parsers are plain functions with tests in `Tests/collector`. `installer.py` is streamed the same way, only when you install an app.
 - **`Model/`**: data and the maths on it, with no I/O.
   - `Snapshot.swift`: `Decodable` structs that mirror the JSON, plus shared queries such as `containersByProject`, `tunnel(for:)` and `Router.flows(from:)`. It checks the format version (`expectedSchema` must match the collector's `SCHEMA`).
   - `RateTracker.swift`: turns counters into CPU %, bytes/s and requests/min, and keeps chart history. Late snapshots are ignored.
@@ -86,20 +86,28 @@ ssh raspberrypi 'mkdir -p ~/.config/lab-monitor' && scp pi/services.toml raspber
 | Pi router | Path (devices → Pi → home router → Internet), LAN throughput chart, WAN latency/loss and Wi‑Fi signal, live NAT flows, DNS lookups, firewall rules, DHCP log |
 | Devices | One card per device on the Pi's network (a game console, a laptop, anything plugged into the Pi's Ethernet port): status, address, lease, who it's talking to and what it looked up. Rename any device; new ones appear automatically |
 | Cloudflare | each tunnel's edge connections and locations, requests/min, response codes, reconnects, version vs. latest, recent warnings; public endpoint checks through Cloudflare; traffic-spike and 5xx alerts (from the `pi-watchdog` plan) |
-| Apps | Every app as a tile; click one to open its web interface. Install Vaultwarden or Jellyfin in one click, then update, start / stop or uninstall them. Minecraft (lazymc awake/sleeping, players, backups), health checks and auto-updaters |
+| Apps | Every app as a tile; click one to open its web interface. Install a preset (Vaultwarden, Jellyfin) or any app from a download URL and setup commands, then update, start / stop or uninstall it. Minecraft (lazymc awake/sleeping, players, backups), health checks and auto-updaters |
 | System | CPU/temp/memory charts, per-core load, clocks, fan, throttling, interfaces |
 | Usage | Containers ranked by CPU (share of the whole Pi), memory, disk or network, plus the top five over the last hour. Containers can also be sorted by these on the Containers screen |
 | Logs | any container, or the `cloudflared` systemd journal, with filter + follow |
 | Terminal | SSH tabs to the Pi, built on [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm). Tabs stay open while you use other screens, and reuse the app's SSH connection |
 | Alerts | active alerts by category, and a history of what was raised and cleared |
 
-Alerts that point to a fix show the command with a **Copy** button. The app never runs fixes itself. The only things it changes on the Pi are the container start/stop/restart buttons and the app catalog, and each one asks first.
+Alerts that point to a fix show the command with a **Copy** button. The app never runs fixes itself. The only things it changes on the Pi are the container start/stop/restart buttons and installing or managing apps, and each one asks first.
 
 ### Apps and the SSH tunnel
 
-Catalog apps are plain Docker Compose files written to `~/lab-apps/<app>/compose.yaml` on the Pi (see `Model/AppCatalog.swift`). Their web ports are published on the Pi's `127.0.0.1` only, so nothing on your network can reach them. Clicking an app runs `ssh -N -L 127.0.0.1:<port>:127.0.0.1:<port>` (its own connection, so the app can close it) and opens `http://localhost:<port>`. Browsers treat `localhost` as a secure origin, which Vaultwarden needs. Tunnels close when Lab Monitor quits.
+**Installing.** *Add apps* has presets and a *Custom app* form. Either way you get the same form: a name, an optional download URL, an optional web port, and setup commands, plus optional update, uninstall, start and stop commands. Presets are just that form filled in (see `Model/AppRecipe.swift`), so you can change them before installing. On install, `installer.py`:
 
-Your own apps get a tile too. Give one a web interface with `web = <port>` in `services.toml`, or the Docker labels `dev.labmonitor.web: "<port>"` on its container. Editing an installed app's `compose.yaml` and choosing **Update** applies the change.
+1. downloads the URL into `~/lab-apps/<folder>` on the Pi: a git repository is cloned, a `.tar` / `.zip` archive unpacked (a single top folder is lifted up), anything else saved as is. Files already there, such as data kept from an earlier install, are never overwritten;
+2. saves the app's details to `.lab/app.json` and each command to `.lab/<command>.sh`;
+3. runs `.lab/setup.sh` with `sh` in that folder, as your user. It stops at the first failing command, and the form shows the output.
+
+Commands run on your Pi exactly as written, so only use URLs and commands you trust. To change one later, edit its file in `.lab/` on the Pi. An app's containers are the ones whose Compose file lives in its folder; apps that aren't containers use their start and stop commands, and their status comes from their web port. Uninstall runs the uninstall command, then removes `.lab` (keeping the data for a reinstall) or the whole folder.
+
+**Opening.** Publish web ports on the Pi's `127.0.0.1` only (the presets do), so nothing on your network can reach them. Clicking an app runs `ssh -N -L 127.0.0.1:<port>:127.0.0.1:<port>` (its own connection, so the app can close it) and opens `http://localhost:<port>`. Browsers treat `localhost` as a secure origin, which Vaultwarden needs. Tunnels close when Lab Monitor quits.
+
+Apps you run yourself get a tile too. Give one a web interface with `web = <port>` in `services.toml`, or the Docker label `dev.labmonitor.web: "<port>"` on its container. For a preset, editing its `compose.yaml` and choosing **Update** applies the change.
 
 
 ## Icon
