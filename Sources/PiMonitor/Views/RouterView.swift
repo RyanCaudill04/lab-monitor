@@ -6,31 +6,31 @@ struct RouterView: View {
     @Environment(Monitor.self) private var monitor
     @State private var flowFilter = ""
 
+    /// "PS5" (or whatever you named it) instead of a bare IP.
+    private func deviceName(_ ip: String?) -> String {
+        guard let ip else { return "—" }
+        guard let lease = monitor.snapshot?.router?.lease(ip: ip) else { return ip }
+        return monitor.settings.name(for: lease)
+    }
+
     var body: some View {
         if let s = monitor.snapshot, let r = s.router {
-            Page(title: "Router", subtitle: "\(r.wanIf) to \(r.lanIf), network \(r.lanNet)") {
+            Page(title: "Pi router", subtitle: "\(r.wanIf) to \(r.lanIf), network \(r.lanNet)") {
                 chips(s, r)
                 Card("Network") { NetworkMap(snapshot: s) }
                 HStack(alignment: .top, spacing: 14) {
                     throughput(r).frame(maxWidth: .infinity)
                     wanHealth(s, r).frame(width: 340)
                 }
+                flows(r)
                 HStack(alignment: .top, spacing: 14) {
-                    leases(r).frame(width: 340)
-                    flows(r)
-                }
-                HStack(alignment: .top, spacing: 14) {
-                    dns(r)
-                    VStack(spacing: 14) {
-                        firewall(r)
-                        dhcpEvents(r)
-                    }
-                    .frame(width: 400)
+                    firewall(r)
+                    dhcpEvents(r)
                 }
             }
         } else {
             ContentUnavailableView("No router container", systemImage: "wifi.router",
-                                   description: Text("Pi Monitor looks for a container named ps5-router."))
+                                   description: Text("Pi Monitor looks for a container named pi-router."))
         }
     }
 
@@ -108,37 +108,6 @@ struct RouterView: View {
         }
     }
 
-    // MARK: leases
-    private func leases(_ r: Router) -> some View {
-        Card("Devices", subtitle: "\(r.leases.count) on the LAN") {
-            if r.leases.isEmpty {
-                Text("Plug a device into \(r.lanIf) and it will appear here.").foregroundStyle(.secondary)
-            }
-            ForEach(r.leases) { l in
-                HStack(spacing: 12) {
-                    Image(systemName: l.displayName.contains("PS5") ? "gamecontroller.fill" : "desktopcomputer")
-                        .font(.title3).foregroundStyle(Theme.accent)
-                        .frame(width: 36, height: 36)
-                        .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                            Text(l.displayName).font(.body.weight(.semibold))
-                            StatusDot(level: l.isReachable ? .ok : .off, size: 7)
-                            Text(l.isReachable ? "Online" : "Idle").font(.caption).foregroundStyle(.secondary)
-                        }
-                        Text(l.ip).font(Theme.mono).foregroundStyle(.secondary).textSelection(.enabled)
-                        Text(l.mac).font(Theme.mono).foregroundStyle(.tertiary).textSelection(.enabled)
-                    }
-                    Spacer()
-                    VStack(alignment: .trailing, spacing: 2) {
-                        Text("Lease renews").font(.caption).foregroundStyle(.secondary)
-                        Text(Fmt.until(l.expiry)).font(.caption.weight(.medium))
-                    }
-                }
-            }
-        }
-    }
-
     // MARK: flows
     private func flows(_ r: Router) -> some View {
         let list = r.flows.filter {
@@ -155,51 +124,10 @@ struct RouterView: View {
                         Text(f.state.map { $0.replacingOccurrences(of: "_", with: " ").capitalized } ?? f.proto.uppercased())
                     }
                 }.width(120)
-                TableColumn("Device") { Text($0.src ?? "—").font(Theme.mono).foregroundStyle(.secondary) }.width(120)
+                TableColumn("Device") { f in Text(deviceName(f.src)).foregroundStyle(.secondary) }.width(120)
             }
             .alternatingRowBackgrounds(.disabled)
             .frame(height: CGFloat(min(max(list.count, 1), 8)) * 26 + 34)
-        }
-    }
-
-    // MARK: DNS
-    private func dns(_ r: Router) -> some View {
-        let top = Dictionary(grouping: r.dnsQueries, by: \.name)
-            .map { DomainCount(name: $0.key, count: $0.value.count) }
-            .sorted { ($0.count, $1.name) > ($1.count, $0.name) }
-            .prefix(8)
-        return Card("DNS lookups", subtitle: "last 30 minutes, \(r.dnsQueries.count) total") {
-            if r.dnsQueries.isEmpty {
-                Text("Lookups show up here as soon as a LAN device goes online.").foregroundStyle(.secondary)
-            } else {
-                HStack(alignment: .top, spacing: 20) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Most looked up").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-                        Chart(Array(top)) { d in
-                            BarMark(x: .value("Lookups", d.count), y: .value("Domain", d.name), height: .fixed(12))
-                                .foregroundStyle(Theme.series1)
-                                .cornerRadius(3)
-                                .annotation(position: .trailing, spacing: 4) {
-                                    Text("\(d.count)").font(.caption2).foregroundStyle(.secondary)
-                                }
-                        }
-                        .chartXAxis(.hidden)
-                        .chartYAxis { AxisMarks { AxisValueLabel().font(.caption2.monospaced()) } }
-                        .frame(height: CGFloat(max(top.count, 1)) * 24 + 8)
-                    }
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("Recent").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-                        ForEach(r.dnsQueries.suffix(10).reversed()) { q in
-                            HStack(spacing: 8) {
-                                Text(q.date.map { Fmt.clock.string(from: $0) } ?? "").foregroundStyle(.secondary).monospacedDigit()
-                                Text(q.name).font(Theme.mono).lineLimit(1).truncationMode(.middle)
-                            }
-                            .font(.caption)
-                        }
-                    }
-                    .frame(width: 300)
-                }
-            }
         }
     }
 
@@ -224,7 +152,7 @@ struct RouterView: View {
                     Text(e.date.map { Fmt.clock.string(from: $0) } ?? "").foregroundStyle(.secondary).monospacedDigit()
                     Text(e.event == "DHCPACK" ? "Address given" : e.event.replacingOccurrences(of: "DHCP", with: "").capitalized)
                     Spacer()
-                    Text(e.mac.flatMap { Vendor.guess(mac: $0) } ?? e.ip).foregroundStyle(.secondary)
+                    Text(deviceName(e.ip)).foregroundStyle(.secondary)
                 }
                 .font(.caption)
             }
@@ -232,11 +160,6 @@ struct RouterView: View {
     }
 }
 
-struct DomainCount: Identifiable {
-    let name: String
-    let count: Int
-    var id: String { name }
-}
 
 extension ChartContent {
     /// 2 pt lines with round joins, the house style for every line chart.

@@ -5,7 +5,7 @@ enum Vendor {
     /// First three bytes of a MAC address (the OUI) -> manufacturer.
     /// Only a few common ones; unknown devices fall back to their IP.
     private static let ouis: [String: String] = [
-        "bc:33:29": "PS5 (Sony)",
+        "bc:33:29": "PS5",
         "00:d9:d1": "PlayStation (Sony)",
         "28:3f:69": "Sony",
         "f8:46:1c": "Sony",
@@ -20,6 +20,15 @@ enum Vendor {
 
     static func guess(mac: String) -> String? {
         ouis[String(mac.lowercased().prefix(8))]
+    }
+
+    /// SF Symbol for a device, from its name or maker.
+    static func symbol(for name: String) -> String {
+        let n = name.lowercased()
+        if ["ps5", "playstation", "xbox", "nintendo", "switch"].contains(where: n.contains) { return "gamecontroller.fill" }
+        if ["tv", "roku", "fire"].contains(where: n.contains) { return "tv" }
+        if n.contains("raspberry") { return "cpu" }
+        return "desktopcomputer"
     }
 
     static func portName(_ port: Int?, proto: String) -> String {

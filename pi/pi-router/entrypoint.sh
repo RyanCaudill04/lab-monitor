@@ -1,5 +1,5 @@
 #!/bin/sh
-# Turns the Pi into a router: WAN = Wi-Fi, LAN = ethernet (PS5).
+# Turns the Pi into a router: WAN = Wi-Fi, LAN = ethernet (any wired device).
 # Everything is applied on start and removed on stop, so `docker compose down`
 # returns the host to how it was.
 set -eu

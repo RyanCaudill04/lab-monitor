@@ -20,6 +20,17 @@ enum Fmt {
         }
     }
 
+    /// Number and unit separately, for big readouts: (value: "16", unit: "kb/s").
+    static func rateParts(_ bytesPerSec: Double?) -> (value: String, unit: String) {
+        let parts = rate(bytesPerSec).split(separator: " ", maxSplits: 1).map(String.init)
+        return (parts.first ?? "—", parts.count > 1 ? parts[1] : "")
+    }
+
+    /// "1 device", "3 devices". Pass `plural` for irregular words.
+    static func count(_ n: Int, _ singular: String, plural: String? = nil) -> String {
+        "\(n) \(n == 1 ? singular : (plural ?? singular + "s"))"
+    }
+
     static func pct(_ v: Double?, digits: Int = 0) -> String {
         guard let v else { return "—" }
         return String(format: "%.\(digits)f%%", v)

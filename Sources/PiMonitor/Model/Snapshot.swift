@@ -12,21 +12,50 @@ struct Snapshot: Decodable {
     let containers: [Container]
     let router: Router?
     let tunnels: [Tunnel]
-    let httpChecks: [HTTPCheck]
-    let minecraft: Minecraft?
-    let updater: Updater?
+    let services: [Service]
+    let servicesConfig: ServicesConfig
     let collectorMs: Int
     let errors: [String]
+
+    /// The collector output version this app understands (collector.py SCHEMA).
+    static let expectedSchema = 2
 
     var date: Date { Date(timeIntervalSince1970: t) }
 
     func interface(_ name: String) -> NetInterface? { interfaces.first { $0.name == name } }
     func container(_ name: String) -> Container? { containers.first { $0.name == name } }
 
+    /// Containers grouped by Compose project, sorted by name. Hand-started ones go under "No project".
+    var containersByProject: [(project: String, containers: [Container])] {
+        Dictionary(grouping: containers) { $0.projectName ?? "No project" }
+            .map { ($0.key, $0.value.sorted { $0.name < $1.name }) }
+            .sorted { $0.0 < $1.0 }
+    }
+
+    /// The tunnel serving a service: the one named in services.toml, else the one in its Compose project.
+    func tunnel(for service: Service) -> Tunnel? {
+        if let name = service.tunnel { return tunnels.first { $0.name == name } }
+        return tunnels.first { $0.project != nil && $0.project == service.project }
+    }
+
     static func decode(_ data: Data) throws -> Snapshot {
         let d = JSONDecoder()
         d.keyDecodingStrategy = .convertFromSnakeCase
+        // Check the version first, so a mismatch gives a clear message instead of a decoding error.
+        struct Header: Decodable { let schema: Int }
+        let found = (try? d.decode(Header.self, from: data))?.schema
+        guard found == expectedSchema else { throw SnapshotError.schemaMismatch(found: found, expected: expectedSchema) }
         return try d.decode(Snapshot.self, from: data)
+    }
+}
+
+enum SnapshotError: LocalizedError {
+    case schemaMismatch(found: Int?, expected: Int)
+    var errorDescription: String? {
+        switch self {
+        case .schemaMismatch(let found, let expected):
+            return "The Pi sent data format \(found.map(String.init) ?? "unknown"), but this app reads format \(expected). Rebuild the app so its collector matches."
+        }
     }
 }
 
@@ -55,6 +84,11 @@ struct PiHost: Decodable {
     let diskTotal: Int64
     let diskFree: Int64
     let memoryCgroup: Bool
+
+    /// "Raspberry Pi 5" instead of "Raspberry Pi 5 Model B Rev 1.1".
+    var shortModel: String {
+        model.range(of: " Model ").map { String(model[..<$0.lowerBound]) } ?? model
+    }
 
     var memUsed: Int64 { (memTotal ?? 0) - (memAvailable ?? 0) }
     var memUsedFraction: Double { memTotal.map { $0 > 0 ? Double(memUsed) / Double($0) : 0 } ?? 0 }
@@ -167,6 +201,10 @@ struct Router: Decodable {
     let dhcpEvents: [DHCPEvent]
 
     var lanIP: String { String(lanAddr.split(separator: "/").first ?? "") }
+
+    func lease(ip: String?) -> Lease? { leases.first { $0.ip == ip } }
+    func flows(from ip: String) -> [Flow] { flows.filter { $0.src == ip } }
+    func lookups(from ip: String) -> [DNSQuery] { dnsQueries.filter { $0.client == ip } }
 }
 
 struct Lease: Decodable, Identifiable {
@@ -277,10 +315,29 @@ struct TunnelMetrics: Decodable {
 
 // MARK: - Services
 
+/// A service on the Pi: from services.toml, or auto-discovered from a Compose project.
+struct Service: Decodable, Identifiable {
+    let name: String
+    let project: String?
+    let source: String            // "config" | "discovered"
+    let containers: [String]
+    let tunnel: String?
+    let checks: [HTTPCheck]
+    let updater: Updater?
+    let minecraft: Minecraft?
+    var id: String { name }
+    var isDiscovered: Bool { source == "discovered" }
+}
+
+struct ServicesConfig: Decodable {
+    let path: String
+    let found: Bool
+    let error: String?
+}
+
 struct HTTPCheck: Decodable, Identifiable {
     let name: String
     let url: String
-    let container: String?
     let status: Int?
     let latencyMs: Double?
     let ok: Bool

@@ -1,131 +1,119 @@
 import SwiftUI
 
-/// The things your containers actually serve: Minecraft (behind lazymc),
-/// the web app and its auto-updater, and the local health endpoints.
+/// The services on the Pi, from ~/.config/pi-monitor/services.toml plus any
+/// Compose project not listed there. One generic card each; services with a
+/// [service.minecraft] table also get the Minecraft panel.
 struct ServicesView: View {
     @Environment(Monitor.self) private var monitor
 
     var body: some View {
         if let s = monitor.snapshot {
-            Page(title: "Services") {
+            Page(title: "Services", subtitle: subtitle(s)) {
                 let issues = monitor.alerts(in: .services)
-                if !issues.isEmpty { Card("Needs attention") { VStack(alignment: .leading, spacing: 6) { ForEach(issues) { AlertRow(alert: $0) } } } }
-                HStack(alignment: .top, spacing: 14) {
-                    if let mc = s.minecraft { minecraft(mc, s) }
-                    VStack(spacing: 14) {
-                        aiGateway(s)
-                        healthChecks(s)
+                if !issues.isEmpty {
+                    Card("Needs attention") {
+                        VStack(alignment: .leading, spacing: 6) { ForEach(issues) { AlertRow(alert: $0) } }
                     }
+                }
+                ForEach(s.services) { ServiceCard(service: $0, snapshot: s) }
+                if s.services.isEmpty {
+                    ContentUnavailableView("No services yet", systemImage: "square.stack.3d.up",
+                                           description: Text("Docker Compose projects appear here automatically."))
+                        .well()
                 }
             }
         }
     }
 
-    private func minecraft(_ mc: Minecraft, _ s: Snapshot) -> some View {
-        Card("Minecraft", subtitle: mc.version) {
+    private func subtitle(_ s: Snapshot) -> String {
+        let cfg = s.servicesConfig
+        if let error = cfg.error { return "services.toml couldn't be read: \(error)" }
+        let listed = s.services.filter { !$0.isDiscovered }.count
+        let discovered = s.services.count - listed
+        return cfg.found ? "\(listed) from services.toml" + (discovered > 0 ? ", \(discovered) discovered" : "")
+                         : "All discovered. Add \(cfg.path) to name them and add health checks."
+    }
+}
+
+struct ServiceCard: View {
+    @Environment(Monitor.self) private var monitor
+    var service: Service
+    var snapshot: Snapshot
+
+    var body: some View {
+        let tunnel = snapshot.tunnel(for: service)
+        Card {
+            HStack(spacing: 12) {
+                IconTile(symbol: service.minecraft != nil ? "gamecontroller.fill" : "square.stack.3d.up.fill", size: 40)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 8) {
+                        Text(service.name).font(.system(size: 17, weight: .semibold))
+                        if service.isDiscovered { Badge(text: "Discovered") }
+                    }
+                    Text(service.summary(in: snapshot)).font(Theme.label).foregroundStyle(.secondary)
+                }
+                Spacer()
+                StatusDot(level: service.level(in: snapshot), size: 10)
+            }
+
+            if let mc = service.minecraft { MinecraftPanel(mc: mc) }
+
+            if !service.checks.isEmpty || tunnel != nil || service.updater != nil {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(service.checks) { c in
+                        StatusRow(level: c.ok ? .ok : .bad, name: c.name,
+                                  value: c.ok ? Fmt.ms(c.latencyMs) : (c.status.map { "HTTP \($0)" } ?? "Not responding"))
+                    }
+                    if let t = tunnel {
+                        StatusRow(level: t.level, name: "Tunnel \(t.name)",
+                                  value: t.isConnected ? "\(t.metrics?.readyConnections ?? 0) of 4 connected" : "Not connected")
+                    }
+                    if let u = service.updater {
+                        StatusRow(level: (u.date.map { Date().timeIntervalSince($0) < 900 } ?? false) ? .ok : .warn,
+                                  name: "Auto-updater", value: "checked \(Fmt.ago(u.date))")
+                    }
+                }
+            }
+
+            HStack(spacing: 8) {
+                ForEach(service.containerList(in: snapshot)) { Pill(text: $0.name, level: $0.level) }
+            }
+        }
+    }
+}
+
+/// Extras for a Minecraft server behind lazymc: sleep state, players, backups.
+private struct MinecraftPanel: View {
+    var mc: Minecraft
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 Image(systemName: mc.serverState == "awake" ? "sun.max.fill" : "moon.zzz.fill")
-                    .font(.title).foregroundStyle(Theme.accent)
-                    .frame(width: 48, height: 48)
-                    .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(stateTitle(mc)).font(.title3.bold())
-                    Text(stateDetail(mc)).font(.callout).foregroundStyle(.secondary)
-                }
+                    .foregroundStyle(Theme.accent)
+                    .accessibilityHidden(true)
+                Text(stateDetail).font(Theme.label).foregroundStyle(.secondary)
             }
             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 12) {
                 GridRow {
-                    Stat(label: "Players", value: "\(mc.playersOnline ?? 0) / \(mc.playersMax ?? 0)")
-                    Stat(label: "Status ping", value: Fmt.ms(mc.latencyMs), detail: "port \(mc.statusPort ?? mc.port)")
-                }
-                GridRow {
-                    Stat(label: "World", value: mc.level ?? "—", detail: "server port \(mc.port)")
-                    Stat(label: "MOTD", value: mc.motd ?? "—")
-                }
-                GridRow {
-                    Stat(label: "Latest backup", value: Fmt.ago(mc.latestBackup?.date),
-                         detail: mc.latestBackup.map { Fmt.bytes($0.bytes) })
+                    Stat(label: "Players", value: "\(mc.playersOnline ?? 0) of \(mc.playersMax ?? 0)",
+                         detail: (mc.players ?? []).isEmpty ? nil : mc.players!.joined(separator: ", "))
+                    Stat(label: "Version", value: mc.version ?? "—")
+                    Stat(label: "Latest backup", value: Fmt.ago(mc.latestBackup?.date), detail: mc.latestBackup.map { Fmt.bytes($0.bytes) })
                     Stat(label: "All backups", value: "\(mc.backupCount)", detail: Fmt.bytes(mc.backupTotalBytes))
                 }
             }
-            if let players = mc.players, !players.isEmpty {
-                Text("Online: " + players.joined(separator: ", ")).font(.callout)
-            }
-            HStack(spacing: 8) {
-                ForEach(["mc-server", "play", "admin", "cloudflared"], id: \.self) { name in
-                    if let c = s.container(name) { Pill(text: name, level: c.level) }
-                }
-            }
         }
-        .frame(maxWidth: .infinity)
+        .padding(14)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
-    private func stateTitle(_ mc: Minecraft) -> String {
-        if !mc.online { return "Not answering" }
+    private var stateDetail: String {
+        if !mc.online { return "Not answering: \(mc.error ?? "lazymc didn't respond")" }
         switch mc.serverState {
-        case "awake": return "Awake"
-        case "sleeping": return "Sleeping"
-        default: return "Stopped"
-        }
-    }
-
-    private func stateDetail(_ mc: Minecraft) -> String {
-        if !mc.online { return mc.error ?? "lazymc didn't respond" }
-        switch mc.serverState {
-        case "sleeping": return "lazymc has paused Paper to save power. The first player to join wakes it."
-        case "awake": return "Paper is running."
-        default: return "lazymc is up, Paper isn't started. It launches when someone joins."
-        }
-    }
-
-    private func aiGateway(_ s: Snapshot) -> some View {
-        let ctrs = s.containers.filter { $0.projectName == "webapp" }
-        return Card("Web app", subtitle: "\(ctrs.filter(\.isRunning).count)/\(ctrs.count) containers") {
-            if let h = s.httpChecks.first(where: { $0.container == "webapp-api-1" }) {
-                HStack {
-                    StatusDot(level: h.ok ? .ok : .bad)
-                    Text("Router /health")
-                    Spacer()
-                    Text(h.ok ? Fmt.ms(h.latencyMs) : "Not responding").font(.callout).monospacedDigit().foregroundStyle(.secondary)
-                }
-            }
-            if let u = s.updater {
-                HStack(alignment: .top) {
-                    StatusDot(level: (u.date.map { Date().timeIntervalSince($0) < 900 } ?? false) ? .ok : .warn)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Auto-updater checked \(Fmt.ago(u.date))")
-                        Text(u.lastLine.trimmingCharacters(in: .whitespaces)).font(Theme.mono).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                }
-            }
-            if let t = s.tunnels.first(where: { $0.project == "webapp" }) {
-                HStack {
-                    StatusDot(level: t.level)
-                    Text("Tunnel \(t.name)")
-                    Spacer()
-                    Text("\(t.metrics?.readyConnections ?? 0) of 4 connections").font(.callout).foregroundStyle(.secondary)
-                }
-            }
-            HStack(spacing: 8) {
-                ForEach(ctrs) { Pill(text: $0.service ?? $0.name, level: $0.level) }
-            }
-        }
-    }
-
-    private func healthChecks(_ s: Snapshot) -> some View {
-        Card("Local health checks", subtitle: "run on the Pi") {
-            ForEach(s.httpChecks) { c in
-                HStack {
-                    StatusDot(level: c.ok ? .ok : .bad)
-                    VStack(alignment: .leading) {
-                        Text(c.name)
-                        Text(c.url).font(Theme.mono).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Text(c.status.map { "HTTP \($0)" } ?? "No response").font(.callout).foregroundStyle(.secondary)
-                    Text(Fmt.ms(c.latencyMs)).font(.callout).monospacedDigit().foregroundStyle(.secondary).frame(width: 60, alignment: .trailing)
-                }
-            }
+        case "sleeping": return "Sleeping. lazymc paused the server; the first player to join wakes it."
+        case "awake": return "Awake and running."
+        default: return "Stopped. lazymc starts it when someone joins."
         }
     }
 }

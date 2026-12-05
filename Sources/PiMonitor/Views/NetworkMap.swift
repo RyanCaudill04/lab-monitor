@@ -18,8 +18,9 @@ struct NetworkMap: View {
         let tunnelsUp = snapshot.tunnels.filter(\.isConnected).count
 
         HStack(alignment: .top, spacing: 0) {
-            MapNode(symbol: "gamecontroller.fill", title: lease?.displayName ?? "No device",
-                    identifier: lease?.ip ?? "waiting for DHCP",
+            MapNode(symbol: lease.map { Vendor.symbol(for: monitor.settings.name(for: $0)) } ?? "cable.connector",
+                    title: deviceTitle(r),
+                    identifier: (r?.leases.count ?? 0) > 1 ? "on the LAN" : (lease?.ip ?? "waiting for DHCP"),
                     level: lease == nil ? .warn : (lease!.isReachable ? .ok : .warn))
             MapLink(top: lanRate > 0 ? Fmt.rate(lanRate) : "idle",
                     bottom: lan?.carrier == true ? "Ethernet, \(speed(lan?.speedMbps))" : "No cable",
@@ -34,10 +35,15 @@ struct NetworkMap: View {
                     bottom: internetUp ? "\(Int(snapshot.wan.internet.lossPct))% loss" : "unreachable",
                     state: internetUp ? .flowing(wanRate) : .broken)
             MapNode(symbol: "globe", title: "Internet",
-                    identifier: "\(tunnelsUp) tunnel\(tunnelsUp == 1 ? "" : "s") up",
+                    identifier: "\(Fmt.count(tunnelsUp, "tunnel")) up",
                     level: internetUp ? .ok : .bad, identifierIsPlain: true)
         }
         .padding(.vertical, 4)
+    }
+
+    private func deviceTitle(_ r: Router?) -> String {
+        guard let leases = r?.leases, let first = leases.first else { return "No devices" }
+        return leases.count == 1 ? monitor.settings.name(for: first) : Fmt.count(leases.count, "device")
     }
 
     private func speed(_ mbps: Int?) -> String {
@@ -57,12 +63,7 @@ private struct MapNode: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            Image(systemName: symbol)
-                .font(.system(size: 20, weight: .medium))
-                .foregroundStyle(highlighted ? Color.white : Theme.accent)
-                .frame(width: 52, height: 52)
-                .background(highlighted ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.accentSoft),
-                            in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            IconTile(symbol: symbol, size: 52, highlighted: highlighted)
                 .overlay(alignment: .topTrailing) {
                     if level > .ok {
                         Image(systemName: "exclamationmark.circle.fill")

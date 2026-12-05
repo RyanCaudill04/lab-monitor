@@ -13,7 +13,7 @@ struct CloudflareView: View {
                     publicEndpoints.frame(maxWidth: .infinity)
                     trafficChart(s).frame(maxWidth: .infinity)
                 }
-                let problems = (monitor.alerts(in: .cloudflare) + monitor.alerts(in: .security)).filter { $0.severity >= .warning }
+                let problems = monitor.problems.filter { [.cloudflare, .security].contains($0.category) }
                 if !problems.isEmpty {
                     Card("Needs attention") {
                         VStack(alignment: .leading, spacing: 6) {

@@ -1,0 +1,118 @@
+"""Tests for collector.py's pure parsing and planning functions.
+
+    python3 -m unittest discover -s Tests/collector -v
+
+Inputs are real formats captured from the Pi (addresses changed).
+"""
+import importlib.util
+import os
+import tempfile
+import unittest
+
+HERE = os.path.dirname(__file__)
+spec = importlib.util.spec_from_file_location(
+    "collector", os.path.join(HERE, "..", "..", "Sources", "PiMonitor", "Resources", "collector.py"))
+collector = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(collector)
+
+
+class RouterParsers(unittest.TestCase):
+    def test_leases(self):
+        leases = collector.parse_leases(
+            "1796530376 bc:33:29:00:00:01 192.168.50.131 * 01:bc:33:29:00:00:01\n"
+            "1796530400 aa:bb:cc:00:00:02 192.168.50.140 laptop 01:aa\n")
+        self.assertEqual([l["ip"] for l in leases], ["192.168.50.131", "192.168.50.140"])
+        self.assertIsNone(leases[0]["hostname"])
+        self.assertEqual(leases[1]["hostname"], "laptop")
+
+    def test_conntrack_keeps_lan_devices_and_skips_the_pi(self):
+        text = (
+            "tcp      6 299 ESTABLISHED src=192.168.50.131 dst=44.0.0.1 sport=64815 dport=443 "
+            "src=44.0.0.1 dst=192.168.1.37 sport=443 dport=64815 [ASSURED] mark=0 use=1\n"
+            "udp      17 26 src=192.168.50.1 dst=224.0.0.251 sport=5353 dport=5353 [UNREPLIED] "
+            "src=224.0.0.251 dst=192.168.50.1 sport=5353 dport=5353 mark=0 use=1\n")
+        flows = collector.parse_conntrack(text, lan_ip="192.168.50.1")
+        self.assertEqual(len(flows), 1)
+        f = flows[0]
+        self.assertEqual((f["src"], f["dst"], f["dport"], f["state"], f["nat_ip"], f["assured"]),
+                         ("192.168.50.131", "44.0.0.1", 443, "ESTABLISHED", "192.168.1.37", True))
+
+    def test_dnsmasq_log(self):
+        queries, dhcp = collector.parse_dnsmasq_log(
+            "2026-12-05T11:41:14.100Z dnsmasq[24]: query[A] ps5.np.playstation.net from 192.168.50.131\n"
+            "2026-12-05T11:41:14.200Z dnsmasq[24]: cached ps5.np.playstation.net is <CNAME>\n"
+            "2026-12-05T11:40:00.000Z dnsmasq-dhcp[24]: 157834235 DHCPACK(eth0) 192.168.50.131 bc:33:29:00:00:01\n")
+        self.assertEqual([(q["type"], q["name"], q["client"]) for q in queries],
+                         [("A", "ps5.np.playstation.net", "192.168.50.131")])
+        self.assertEqual([(d["event"], d["ip"]) for d in dhcp], [("DHCPACK", "192.168.50.131")])
+        self.assertIsNotNone(queries[0]["t"])
+
+
+class CloudflareMetrics(unittest.TestCase):
+    def test_version_is_not_go_version(self):
+        m = collector.parse_metrics(
+            'build_info{goversion="go1.27.4",revision="x",type="",version="2026.11.0"} 1\n'
+            "cloudflared_tunnel_ha_connections 4\n"
+            'cloudflared_tunnel_response_by_code{status_code="200"} 1058\n'
+            'cloudflared_tunnel_server_locations{connection_id="0",edge_location="atl06"} 1\n'
+            'cloudflared_tunnel_server_locations{connection_id="0",edge_location="atl01"} 0\n')
+        self.assertEqual(m["version"], "2026.11.0")
+        self.assertEqual(m["ha_connections"], 4)
+        self.assertEqual(m["codes"], {"200": 1058})
+        self.assertEqual(m["locations"], ["atl06"], "only locations currently in use")
+
+
+class Services(unittest.TestCase):
+    CTRS = [
+        {"name": "webapp-api-1", "project": "webapp"},
+        {"name": "webapp-updater-1", "project": "webapp"},
+        {"name": "mc-server", "project": "minecraft"},
+        {"name": "pi-router", "project": "pi-router"},
+        {"name": "cloudflared", "project": None},
+    ]
+
+    def test_discovers_unlisted_projects_but_not_the_router(self):
+        plans = collector.plan_services([], self.CTRS, router_container="pi-router")
+        self.assertEqual([(p["name"], p["source"]) for p in plans],
+                         [("webapp", "discovered"), ("minecraft", "discovered")])
+
+    def test_configured_service_replaces_discovered_one(self):
+        configured = [{"name": "Web app", "project": "webapp", "updater": "webapp-updater-1",
+                       "checks": [{"name": "Health", "url": "http://127.0.0.1:8080/health"}, {"name": "no url"}]}]
+        plans = collector.plan_services(configured, self.CTRS, router_container="pi-router")
+        self.assertEqual([p["name"] for p in plans], ["Web app", "minecraft"])
+        self.assertEqual(plans[0]["containers"], ["webapp-api-1", "webapp-updater-1"])
+        self.assertEqual(len(plans[0]["checks"]), 1, "checks without a url are ignored")
+
+    @unittest.skipUnless(importlib.util.find_spec("tomllib"), "tomllib needs Python 3.11+")
+    def test_services_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            good = os.path.join(d, "services.toml")
+            with open(good, "w") as f:
+                f.write('[[service]]\nname = "Minecraft"\nproject = "minecraft"\n'
+                        '[service.minecraft]\ncontainer = "mc-server"\n')
+            services, info = collector.load_services_file(good)
+            self.assertEqual(services[0]["minecraft"]["container"], "mc-server")
+            self.assertTrue(info["found"])
+
+            bad = os.path.join(d, "bad.toml")
+            with open(bad, "w") as f:
+                f.write("[[service]\n")
+            services, info = collector.load_services_file(bad)
+            self.assertEqual(services, [])
+            self.assertIsNotNone(info["error"])
+
+        services, info = collector.load_services_file("/does/not/exist.toml")
+        self.assertEqual((services, info["found"], info["error"]), ([], False, None))
+
+
+class Privacy(unittest.TestCase):
+    def test_scrub_removes_tokens(self):
+        line = "tunnel run --token eyJhIjoiZmFrZS1hY2NvdW50LWZvci10ZXN0cyJ9 password=hunter2"
+        out = collector.scrub(line)
+        self.assertNotIn("eyJ", out)
+        self.assertNotIn("hunter2", out)
+
+
+if __name__ == "__main__":
+    unittest.main()

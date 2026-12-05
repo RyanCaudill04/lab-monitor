@@ -3,7 +3,8 @@ import SwiftUI
 enum NavSection: String, CaseIterable, Identifiable {
     case overview = "Overview"
     case alerts = "Alerts"
-    case router = "Router"
+    case router = "Pi router"
+    case devices = "Devices"
     case cloudflare = "Cloudflare"
     case services = "Services"
     case containers = "Containers"
@@ -16,6 +17,7 @@ enum NavSection: String, CaseIterable, Identifiable {
         case .overview: return "square.grid.2x2"
         case .alerts: return "bell"
         case .router: return "wifi.router"
+        case .devices: return "display.2"
         case .cloudflare: return "cloud"
         case .services: return "gamecontroller"
         case .containers: return "shippingbox"
@@ -67,6 +69,7 @@ struct ContentView: View {
             case .overview: OverviewView(go: { selection = $0 })
             case .alerts: AlertsView()
             case .router: RouterView()
+            case .devices: DevicesView()
             case .cloudflare: CloudflareView()
             case .services: ServicesView()
             case .containers: ContainersView()
@@ -105,6 +108,7 @@ struct Sidebar: View {
             row(.alerts)
             heading("Network")
             row(.router)
+            row(.devices)
             row(.cloudflare)
             heading("On the Pi")
             row(.services)
@@ -116,7 +120,7 @@ struct Sidebar: View {
 
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(monitor.snapshot?.host.model.replacingOccurrences(of: " Model B Rev 1.1", with: "") ?? settings.sshHost)
+                    Text(monitor.snapshot?.host.shortModel ?? settings.sshHost)
                         .font(.system(size: 12, weight: .medium))
                     Text(monitor.snapshot.map { "Up \(Fmt.duration($0.host.uptimeS))" } ?? "")
                         .font(.system(size: 12)).foregroundStyle(.secondary)
@@ -140,7 +144,7 @@ struct Sidebar: View {
         case .connecting: return "Connecting to \(settings.sshHost)"
         case .failed: return "Can't reach \(settings.sshHost)"
         case .connected:
-            let n = monitor.alerts.filter { $0.severity >= .warning }.count
+            let n = monitor.problems.count
             return n == 0 ? "All good" : "\(n) need\(n == 1 ? "s" : "") attention"
         }
     }
@@ -187,7 +191,7 @@ struct Sidebar: View {
         case .containers: cat = [.containers]
         default: return (0, .off)
         }
-        let list = monitor.alerts.filter { cat.contains($0.category) && $0.severity >= .warning }
+        let list = monitor.problems.filter { cat.contains($0.category) }
         return (list.count, list.contains { $0.severity == .critical } ? .bad : .warn)
     }
 }

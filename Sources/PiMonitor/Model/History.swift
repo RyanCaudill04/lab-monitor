@@ -49,17 +49,13 @@ enum Metric {
     static let cpu = "host.cpu"
     static let temp = "host.temp"
     static let mem = "host.mem"
-    static let lanDown = "router.lan.down"   // Pi -> PS5 (bytes/s)
-    static let lanUp = "router.lan.up"       // PS5 -> Pi
+    static let lanDown = "router.lan.down"   // Pi -> LAN devices (bytes/s)
+    static let lanUp = "router.lan.up"       // LAN devices -> Pi
     static let wanDown = "router.wan.down"
     static let wanUp = "router.wan.up"
     static let wanPing = "router.wan.ping"
-    static let gwPing = "router.gw.ping"
-    static let flows = "router.flows"
-    static let dnsRate = "router.dns.rate"   // queries / min
     static func core(_ i: Int) -> String { "host.core.\(i)" }
     static func tunnelReq(_ name: String) -> String { "tunnel.req.\(name)" }     // requests / min
-    static func tunnelErr(_ name: String) -> String { "tunnel.err.\(name)" }     // errors / min
     static func tunnel5xx(_ name: String) -> String { "tunnel.5xx.\(name)" }
     static func containerCPU(_ name: String) -> String { "ctr.cpu.\(name)" }
 }

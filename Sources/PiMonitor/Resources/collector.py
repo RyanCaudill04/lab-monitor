@@ -2,8 +2,15 @@
 """Pi Monitor collector.
 
 Prints ONE JSON snapshot of the Pi to stdout and exits. The Mac app streams this
-file over SSH every poll (`ssh raspberrypi python3 - < collector.py`), so nothing has
-to be installed on the Pi. Standard library only.
+file over SSH every poll (`ssh raspberrypi python3 - '<settings json>' < collector.py`),
+so nothing has to be installed on the Pi. Standard library only.
+
+Two sources of configuration:
+  * App settings (router container, ping target, services file path) arrive as
+    one JSON argument from the Mac app's Settings window.
+  * Services are described on the Pi in ~/.config/pi-monitor/services.toml.
+    Anything not listed there is auto-discovered: one generic service per
+    Docker Compose project.
 
 Privacy rule: this never outputs container environment variables or command
 lines (your API keys and tunnel tokens live there). Log lines are scrubbed of
@@ -22,27 +29,24 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 # ---------------------------------------------------------------- settings --
-ROUTER_CONTAINER = "ps5-router"
-HTTP_CHECKS = [  # local service health endpoints (from the Pi itself)
-    {"name": "Web app", "url": "http://127.0.0.1:8080/health", "container": "webapp-api-1"},
-    {"name": "Minecraft admin", "url": "http://127.0.0.1:8081/healthz", "container": "admin"},
-    {"name": "Minecraft play site", "url": "http://127.0.0.1:8082/", "container": "play"},
-]
-MINECRAFT_CONTAINER = "mc-server"
-MINECRAFT_STATUS_PORT = 25565  # lazymc's public port: answers status pings without waking Paper
-MINECRAFT_DIR = os.path.expanduser("~/minecraft_server")
-MINECRAFT_BACKUPS = os.path.expanduser("~/backups/minecraft")
-UPDATER_CONTAINER = "webapp-updater-1"
+SCHEMA = 2  # bump whenever the JSON shape changes; the app refuses a mismatch
+DEFAULTS = {  # overridden by the app's settings argument
+    "router_container": "pi-router",
+    "ping_target": "1.1.1.1",
+    "services_file": "~/.config/pi-monitor/services.toml",
+}
+CONFIG = dict(DEFAULTS)
 CLOUDFLARED_PORTS = range(20241, 20246)  # cloudflared's default metrics ports
-PING_TARGET = "1.1.1.1"
 
 ERRORS = []
 
 
 # ----------------------------------------------------------------- helpers --
-def run(cmd, timeout=10):
+def run(cmd, timeout=10, merge_stderr=False):
+    """Runs a command (never through a shell) and returns its output."""
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        r = subprocess.run(cmd, stdout=subprocess.PIPE, text=True, timeout=timeout,
+                           stderr=subprocess.STDOUT if merge_stderr else subprocess.DEVNULL)
         return r.stdout
     except Exception as e:  # missing binary, timeout...
         ERRORS.append(f"{cmd[0]}: {e}")
@@ -283,9 +287,58 @@ def docker_stats():
 
 
 # ------------------------------------------------------------------ router --
+def parse_leases(text):
+    """dnsmasq.leases lines: '<expiry> <mac> <ip> <hostname|*> <client-id>'."""
+    leases = []
+    for ln in text.splitlines():
+        f = ln.split()
+        if len(f) >= 4:
+            leases.append({"expires": to_int(f[0]), "mac": f[1], "ip": f[2], "hostname": None if f[3] == "*" else f[3]})
+    return leases
+
+
+def parse_conntrack(text, lan_ip):
+    """`conntrack -L` lines -> flows. Skips the Pi's own LAN chatter (mDNS etc.)."""
+    flows = []
+    for ln in text.splitlines():
+        f = ln.split()
+        if len(f) < 3:
+            continue
+        first, reply = {}, {}
+        for k, v in re.findall(r"(\w+)=(\S+)", ln):  # first src/dst = original direction, second = reply
+            (reply if k in first else first)[k] = v
+        if first.get("src") == lan_ip:
+            continue
+        state = next((x for x in f[3:5] if x.isupper() and "=" not in x), None)
+        flows.append({
+            "proto": f[0], "src": first.get("src"), "dst": first.get("dst"),
+            "sport": to_int(first.get("sport")), "dport": to_int(first.get("dport")),
+            "state": state, "nat_ip": reply.get("dst"),
+            "assured": "[ASSURED]" in ln, "ttl": to_int(f[2]),
+        })
+    return flows
+
+
+def parse_dnsmasq_log(text):
+    """`docker logs --timestamps` of dnsmasq -> (dns queries, dhcp events), oldest first."""
+    queries, dhcp = [], []
+    for ln in text.splitlines():
+        ts = iso_to_epoch(ln.split(" ", 1)[0])
+        q = re.search(r"query\[(\w+)\] (\S+) from (\S+)", ln)
+        if q:
+            queries.append({"t": ts, "type": q.group(1), "name": q.group(2), "client": q.group(3)})
+            continue
+        d = re.search(r"(DHCP\w+)\((\w+)\) (\S+)(?: (\S+))?", ln)
+        if d and d.group(1) in ("DHCPACK", "DHCPDISCOVER", "DHCPRELEASE", "DHCPNAK"):
+            dhcp.append({"t": ts, "event": d.group(1), "ip": d.group(3), "mac": d.group(4)})
+    queries.sort(key=lambda q: q["t"] or 0)
+    dhcp.sort(key=lambda d: d["t"] or 0)
+    return queries, dhcp
+
+
 def router_env():
     env = {"LAN_IF": "eth0", "WAN_IF": "wlan0", "LAN_ADDR": "192.168.50.1/24", "LAN_NET": "192.168.50.0/24"}
-    raw = run(["docker", "inspect", "-f", "{{range .Config.Env}}{{println .}}{{end}}", ROUTER_CONTAINER])
+    raw = run(["docker", "inspect", "-f", "{{range .Config.Env}}{{println .}}{{end}}", CONFIG["router_container"]])
     for ln in raw.splitlines():  # keep ONLY the four router keys
         k, _, v = ln.partition("=")
         if k in env:
@@ -302,36 +355,12 @@ def router():
         f"iptables -t nat -S POSTROUTING | grep -F -- '{env['LAN_NET']}'; iptables -S DOCKER-USER | grep -F -- '-A'; echo @@; "
         "pidof dnsmasq"
     )
-    raw = run(["docker", "exec", ROUTER_CONTAINER, "sh", "-c", script])
+    container = CONFIG["router_container"]
+    raw = run(["docker", "exec", container, "sh", "-c", script])
     parts = (raw.split("@@\n") + ["", "", "", "", ""])[:5]
 
-    leases = []
-    for ln in parts[0].splitlines():
-        f = ln.split()
-        if len(f) >= 4:
-            leases.append({"expires": to_int(f[0]), "mac": f[1], "ip": f[2], "hostname": None if f[3] == "*" else f[3]})
-
-    lan_ip = env["LAN_ADDR"].split("/")[0]
-    flows = []
-    for ln in parts[1].splitlines():
-        f = ln.split()
-        if not f:
-            continue
-        kv = re.findall(r"(\w+)=(\S+)", ln)
-        first = {}
-        reply = {}
-        for k, v in kv:  # first src/dst = original direction, second = reply
-            (reply if k in first else first)[k] = v
-        if first.get("src") == lan_ip:
-            continue  # the Pi's own LAN chatter (mDNS etc.)
-        state = next((x for x in f[3:5] if x.isupper() and "=" not in x), None)
-        flows.append({
-            "proto": f[0], "src": first.get("src"), "dst": first.get("dst"),
-            "sport": to_int(first.get("sport")), "dport": to_int(first.get("dport")),
-            "state": state, "nat_ip": reply.get("dst"),
-            "assured": "[ASSURED]" in ln, "ttl": to_int(f[2]),
-        })
-
+    leases = parse_leases(parts[0])
+    flows = parse_conntrack(parts[1], lan_ip=env["LAN_ADDR"].split("/")[0])
     counts = parts[2].split()
     rules = [r for r in parts[3].splitlines() if r.strip()]
 
@@ -344,24 +373,12 @@ def router():
     for l in leases:
         l["reachability"] = neigh.get(l["ip"])
 
-    # DNS queries + DHCP events from the last 30 minutes of dnsmasq's log
-    queries, dhcp = [], []
-    log = run(["docker", "logs", "--timestamps", "--since", "30m", ROUTER_CONTAINER], timeout=8)
-    log += run(["sh", "-c", f"docker logs --timestamps --since 30m {ROUTER_CONTAINER} 2>&1 >/dev/null"], timeout=8)
-    for ln in log.splitlines():
-        ts = iso_to_epoch(ln.split(" ", 1)[0])
-        q = re.search(r"query\[(\w+)\] (\S+) from (\S+)", ln)
-        if q:
-            queries.append({"t": ts, "type": q.group(1), "name": q.group(2), "client": q.group(3)})
-            continue
-        d = re.search(r"(DHCP\w+)\((\w+)\) (\S+)(?: (\S+))?", ln)
-        if d and d.group(1) in ("DHCPACK", "DHCPDISCOVER", "DHCPRELEASE", "DHCPNAK"):
-            dhcp.append({"t": ts, "event": d.group(1), "ip": d.group(3), "mac": d.group(4)})
-    queries.sort(key=lambda q: q["t"] or 0)
-    dhcp.sort(key=lambda d: d["t"] or 0)
+    # DNS queries + DHCP events from the last 30 minutes of dnsmasq's log (it logs to stderr)
+    log = run(["docker", "logs", "--timestamps", "--since", "30m", container], timeout=8, merge_stderr=True)
+    queries, dhcp = parse_dnsmasq_log(log)
 
     return {
-        "container": ROUTER_CONTAINER,
+        "container": container,
         "lan_if": env["LAN_IF"], "wan_if": env["WAN_IF"],
         "lan_addr": env["LAN_ADDR"], "lan_net": env["LAN_NET"],
         "dnsmasq_running": bool(parts[4].strip()),
@@ -470,7 +487,7 @@ def cloudflare(ctrs):
         return None
 
     for c in cf:
-        logs = run(["sh", "-c", f"docker logs --since 24h {c['name']} 2>&1"], timeout=10).splitlines()
+        logs = run(["docker", "logs", "--since", "24h", c["name"]], timeout=10, merge_stderr=True).splitlines()
         tunnels.append({
             "name": c["name"], "kind": "container", "project": c.get("project") or None,
             "state": c["state"], "started_at": c.get("started_at"),
@@ -502,13 +519,75 @@ def cloudflare(ctrs):
 
 
 # --------------------------------------------------------------- services --
-def http_checks():
-    out = []
-    for c in HTTP_CHECKS:
-        status, _, ms = http_get(c["url"])
-        out.append({**c, "status": status, "latency_ms": round(ms, 1) if ms else None,
-                    "ok": status is not None and status < 500})
-    return out
+def load_services_file(path):
+    """Reads services.toml. A missing file is fine: services are then auto-discovered."""
+    path = os.path.expanduser(path)
+    info = {"path": path, "found": os.path.exists(path), "error": None}
+    if not info["found"]:
+        return [], info
+    try:
+        import tomllib  # standard library since Python 3.11
+        with open(path, "rb") as f:
+            return list(tomllib.load(f).get("service", [])), info
+    except Exception as e:
+        info["error"] = str(e)[:200]
+        return [], info
+
+
+def plan_services(configured, ctrs, router_container):
+    """Configured services first, then one generic service per Compose project nobody listed.
+    The router's own project is left out: it has its own screen."""
+    by_project = {}
+    for c in ctrs:
+        if c.get("project"):
+            by_project.setdefault(c["project"], []).append(c["name"])
+    router_project = next((c.get("project") for c in ctrs if c["name"] == router_container), None)
+
+    plans, claimed = [], set()
+    for svc in configured:
+        project = svc.get("project")
+        claimed.add(project)
+        plans.append({
+            "name": svc.get("name") or project or "Service",
+            "project": project,
+            "source": "config",
+            "containers": sorted(svc.get("containers") or by_project.get(project, [])),
+            "checks": [c for c in svc.get("checks", []) if c.get("url")],
+            "tunnel": svc.get("tunnel"),
+            "updater": svc.get("updater"),
+            "minecraft": svc.get("minecraft"),
+        })
+    for project, names in sorted(by_project.items()):
+        if project not in claimed and project != router_project:
+            plans.append({"name": project, "project": project, "source": "discovered",
+                          "containers": sorted(names), "checks": [], "tunnel": None,
+                          "updater": None, "minecraft": None})
+    return plans
+
+
+def check_http(check):
+    status, _, ms = http_get(check["url"])
+    return {"name": check.get("name") or check["url"], "url": check["url"], "status": status,
+            "latency_ms": round(ms, 1) if ms else None, "ok": status is not None and status < 500}
+
+
+def run_service(plan):
+    return {
+        "name": plan["name"], "project": plan["project"], "source": plan["source"],
+        "containers": plan["containers"], "tunnel": plan["tunnel"],
+        "checks": [check_http(c) for c in plan["checks"]],
+        "updater": updater(plan["updater"]) if plan["updater"] else None,
+        "minecraft": minecraft(plan["minecraft"]) if plan["minecraft"] else None,
+    }
+
+
+def services(ctrs):
+    configured, info = load_services_file(CONFIG["services_file"])
+    if info["error"]:
+        ERRORS.append(f"services file: {info['error']}")
+    plans = plan_services(configured, ctrs, CONFIG["router_container"])
+    with ThreadPoolExecutor(8) as ex:
+        return list(ex.map(run_service, plans)), info
 
 
 def _varint(n):
@@ -563,29 +642,29 @@ def minecraft_ping(host, port):
         return {"online": False, "error": str(e)[:120]}
 
 
-def minecraft():
+def minecraft(cfg):
+    """Minecraft extras for a service with a [service.minecraft] table."""
+    container = cfg.get("container", "mc-server")
+    status_port = to_int(cfg.get("status_port"), 25565)  # lazymc's port answers without waking the server
+    server_dir = os.path.expanduser(cfg.get("server_dir", "~/minecraft_server"))
+    backups_dir = os.path.expanduser(cfg.get("backups_dir", "~/backups/minecraft"))
+
     props = {}
-    for ln in read(os.path.join(MINECRAFT_DIR, "server.properties")).splitlines():
+    for ln in read(os.path.join(server_dir, "server.properties")).splitlines():
         if "=" in ln and not ln.startswith("#"):
             k, v = ln.split("=", 1)
             props[k] = v
-    port = to_int(props.get("server-port"), 25565)
-    status = minecraft_ping("127.0.0.1", MINECRAFT_STATUS_PORT)
+    status = minecraft_ping("127.0.0.1", status_port)
     # lazymc freezes Paper (SIGSTOP, ps state "T") while nobody is playing
     java_state = None
-    for ln in run(["docker", "top", MINECRAFT_CONTAINER, "-o", "pid,stat,comm"]).splitlines()[1:]:
+    for ln in run(["docker", "top", container, "-o", "pid,stat,comm"]).splitlines()[1:]:
         f = ln.split()  # docker top insists on a pid column
         if len(f) >= 3 and f[2] == "java":
             java_state = f[1]
-    if java_state is None:
-        status["server_state"] = "stopped"
-    elif java_state.startswith("T"):
-        status["server_state"] = "sleeping"
-    else:
-        status["server_state"] = "awake"
+    status["server_state"] = "stopped" if java_state is None else "sleeping" if java_state.startswith("T") else "awake"
     backups = []
     try:
-        for e in os.scandir(MINECRAFT_BACKUPS):
+        for e in os.scandir(backups_dir):
             if e.is_file() and e.name.endswith((".tar.gz", ".zip", ".tgz")):
                 st = e.stat()
                 backups.append((st.st_mtime, e.name, st.st_size))
@@ -593,46 +672,48 @@ def minecraft():
         pass
     backups.sort()
     return {
-        "port": port, "status_port": MINECRAFT_STATUS_PORT, "level": props.get("level-name"), **status,
+        "port": to_int(props.get("server-port"), 25565), "status_port": status_port,
+        "level": props.get("level-name"), **status,
         "backup_count": len(backups),
         "backup_total_bytes": sum(b[2] for b in backups),
         "latest_backup": {"name": backups[-1][1], "t": backups[-1][0], "bytes": backups[-1][2]} if backups else None,
     }
 
 
-def updater():
-    ln = run(["sh", "-c", f"docker logs --timestamps --tail 1 {UPDATER_CONTAINER} 2>&1"]).strip()
+def updater(container):
+    """Last log line of an auto-update container, to show it's still checking."""
+    ln = run(["docker", "logs", "--timestamps", "--tail", "1", container], merge_stderr=True).strip()
     if not ln:
         return None
     ts, _, msg = ln.partition(" ")
-    return {"container": UPDATER_CONTAINER, "last_activity": iso_to_epoch(ts), "last_line": scrub(msg)[:200]}
+    return {"container": container, "last_activity": iso_to_epoch(ts), "last_line": scrub(msg)[:200]}
 
 
 # -------------------------------------------------------------------- main --
 def main():
+    if len(sys.argv) > 1:  # settings from the Mac app; unknown keys are ignored
+        CONFIG.update({k: v for k, v in json.loads(sys.argv[1]).items() if k in DEFAULTS})
     t0 = time.time()
     gw, gw_dev = default_gateway()
     with ThreadPoolExecutor(10) as ex:
         f_host = ex.submit(host)
         f_ifs = ex.submit(interfaces)
         f_wifi = ex.submit(wifi)
-        f_ping = ex.submit(ping, PING_TARGET)
+        f_ping = ex.submit(ping, CONFIG["ping_target"])
         f_gw = ex.submit(ping, gw) if gw else None
         f_ctrs = ex.submit(containers)
         f_stats = ex.submit(docker_stats)
         f_router = ex.submit(router)
-        f_http = ex.submit(http_checks)
-        f_mc = ex.submit(minecraft)
-        f_upd = ex.submit(updater)
         ctrs = f_ctrs.result()
         f_cf = ex.submit(cloudflare, ctrs)
+        f_svc = ex.submit(services, ctrs)
 
         stats = f_stats.result()
         for c in ctrs:
             c["stats"] = stats.get(c["id"])
 
         snapshot = {
-            "schema": 1,
+            "schema": SCHEMA,
             "t": time.time(),
             "host": f_host.result(),
             "interfaces": f_ifs.result(),
@@ -641,10 +722,8 @@ def main():
             "containers": ctrs,
             "router": f_router.result(),
             "tunnels": f_cf.result(),
-            "http_checks": f_http.result(),
-            "minecraft": f_mc.result(),
-            "updater": f_upd.result(),
         }
+        snapshot["services"], snapshot["services_config"] = f_svc.result()
     snapshot["collector_ms"] = round((time.time() - t0) * 1000)
     snapshot["errors"] = ERRORS
     json.dump(snapshot, sys.stdout, separators=(",", ":"))

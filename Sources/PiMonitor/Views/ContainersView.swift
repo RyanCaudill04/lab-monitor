@@ -10,8 +10,9 @@ struct ContainersView: View {
 
     var body: some View {
         if let s = monitor.snapshot {
-            let list = s.containers.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) || $0.image.localizedCaseInsensitiveContains(search) }
-            let groups = Dictionary(grouping: list) { $0.projectName ?? "No project" }
+            let groups = s.containersByProject
+                .map { (project: $0.project, containers: $0.containers.filter(matches)) }
+                .filter { !$0.containers.isEmpty }
             let running = s.containers.filter(\.isRunning).count
             VStack(spacing: 0) {
             PageHeader(title: "Containers", subtitle: "\(running) running, \(s.containers.count - running) stopped") {
@@ -21,9 +22,9 @@ struct ContainersView: View {
             }
             HStack(alignment: .top, spacing: Theme.gap) {
                 List(selection: $selected) {
-                    ForEach(groups.keys.sorted(), id: \.self) { key in
-                        Section(key) {
-                            ForEach(groups[key]!.sorted { $0.name < $1.name }) { c in
+                    ForEach(groups, id: \.project) { group in
+                        Section(group.project) {
+                            ForEach(group.containers) { c in
                                 ContainerRow(container: c, cpuSamples: monitor.history[Metric.containerCPU(c.name)], busy: busy == c.name)
                                     .tag(c.id)
                                     .contextMenu { actions(for: c) }
@@ -82,16 +83,21 @@ struct ContainersView: View {
         return "\(p.action.rawValue.capitalized) \(p.name)?"
     }
 
+    private func matches(_ c: Container) -> Bool {
+        search.isEmpty || c.name.localizedCaseInsensitiveContains(search) || c.image.localizedCaseInsensitiveContains(search)
+    }
+
     private var confirmMessage: String {
         guard let p = pending else { return "" }
         if p.name == monitor.snapshot?.router?.container {
-            return "This is the router. The PS5 loses its connection until it's running again."
+            return "This is the Pi router. Devices on its network lose internet until it's running again."
         }
         if p.name.contains("cloudflared") {
             return "Sites behind this tunnel go offline while it's down."
         }
-        if p.name == "mc-server" {
-            return "Players will be disconnected."
+        if let svc = monitor.snapshot?.services.first(where: { $0.containers.contains(p.name) }) {
+            return svc.minecraft != nil ? "Part of \(svc.name). Players will be disconnected."
+                                        : "Part of \(svc.name). It may be unavailable while this is \(p.action == .stop ? "stopped" : "restarting")."
         }
         return "Runs `docker \(p.action.rawValue) \(p.name)` on the Pi."
     }

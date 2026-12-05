@@ -6,7 +6,7 @@ import Foundation
 enum SampleSnapshot {
     static let json = #"""
     {
-      "schema": 1, "t": 1796487000.0, "collector_ms": 2100, "errors": [],
+      "schema": 2, "t": 1796487000.0, "collector_ms": 2100, "errors": [],
       "host": {
         "hostname": "raspberrypi", "model": "Raspberry Pi 5 Model B Rev 1.1", "os": "Debian GNU/Linux 13 (trixie)",
         "kernel": "6.18.50+rpt-rpi-2712", "uptime_s": 400000.0, "load": [0.1, 0.05, 0.01],
@@ -26,16 +26,16 @@ enum SampleSnapshot {
               "gateway": {"target": "192.168.1.1", "loss_pct": 0.0, "min_ms": 2.0, "avg_ms": 3.0, "max_ms": 4.0},
               "gateway_ip": "192.168.1.1", "dev": "wlan0"},
       "containers": [
-        {"id": "a1", "name": "ps5-router", "image": "ps5-router:local", "state": "running", "health": "healthy",
+        {"id": "a1", "name": "pi-router", "image": "pi-router:local", "state": "running", "health": "healthy",
          "started_at": 1796480000.0, "finished_at": null, "exit_code": 0, "restarts": 0, "policy": "unless-stopped",
-         "network": "host", "project": "ps5-router", "service": "ps5-router", "ports": [], "ips": [], "token_in_args": false,
+         "network": "host", "project": "pi-router", "service": "pi-router", "ports": [], "ips": [], "token_in_args": false,
          "stats": {"cpu_pct": 0.0, "mem_used": 0, "mem_limit": 0, "net_rx": 0, "net_tx": 0, "block_read": 0, "block_write": 0, "pids": 2}},
         {"id": "b2", "name": "old_tunnel", "image": "cloudflare/cloudflared:latest", "state": "exited", "health": null,
          "started_at": null, "finished_at": 1795000000.0, "exit_code": 0, "restarts": 0, "policy": "no",
          "network": "bridge", "project": "", "service": "", "ports": [], "ips": [], "token_in_args": true, "stats": null}
       ],
       "router": {
-        "container": "ps5-router", "lan_if": "eth0", "wan_if": "wlan0", "lan_addr": "192.168.50.1/24", "lan_net": "192.168.50.0/24",
+        "container": "pi-router", "lan_if": "eth0", "wan_if": "wlan0", "lan_addr": "192.168.50.1/24", "lan_net": "192.168.50.0/24",
         "dnsmasq_running": true, "ip_forward": true,
         "leases": [{"expires": 1796530000, "mac": "bc:33:29:00:00:01", "ip": "192.168.50.131", "hostname": null, "reachability": "REACHABLE"}],
         "flows": [{"proto": "tcp", "src": "192.168.50.131", "dst": "1.2.3.4", "sport": 50000, "dport": 443, "state": "ESTABLISHED",
@@ -56,12 +56,20 @@ enum SampleSnapshot {
          "recent_issues": ["2026-12-05T16:24:12Z ERR Register tunnel error from server side error=\"Unauthorized: Invalid tunnel secret\""],
          "metrics": {"codes": {}, "locations": [], "version": "2026.10.4", "endpoint": "127.0.0.1:20241", "ready": false, "ready_connections": 0}}
       ],
-      "http_checks": [{"name": "Web app", "url": "http://127.0.0.1:8080/health", "container": "webapp-api-1", "status": 200, "latency_ms": 46.6, "ok": true}],
-      "minecraft": {"port": 25566, "status_port": 25565, "level": "world", "online": true, "latency_ms": 13.1,
-                    "players_online": 0, "players_max": 20, "players": [], "version": "Paper 26.2", "motd": "A Minecraft Server",
-                    "server_state": "sleeping", "backup_count": 12, "backup_total_bytes": 24835462288,
-                    "latest_backup": {"name": "world-20261205-043500.tar.gz", "t": 1796467002.5, "bytes": 2181996471}},
-      "updater": {"container": "webapp-updater-1", "last_activity": 1796486900.0, "last_line": "Image pulled"}
+      "services": [
+        {"name": "Web app", "project": "webapp", "source": "config", "containers": ["webapp-api-1"],
+         "tunnel": null, "minecraft": null,
+         "checks": [{"name": "Router health", "url": "http://127.0.0.1:8080/health", "status": 200, "latency_ms": 46.6, "ok": true}],
+         "updater": {"container": "webapp-updater-1", "last_activity": 1796486900.0, "last_line": "Image pulled"}},
+        {"name": "Minecraft", "project": "minecraft", "source": "config", "containers": ["mc-server"], "tunnel": "cloudflared",
+         "checks": [{"name": "Admin site", "url": "http://127.0.0.1:8081/healthz", "status": 502, "latency_ms": 2.0, "ok": false}],
+         "updater": null,
+         "minecraft": {"port": 25566, "status_port": 25565, "level": "world", "online": true, "latency_ms": 13.1,
+                       "players_online": 0, "players_max": 20, "players": [], "version": "Paper 26.2", "motd": "A Minecraft Server",
+                       "server_state": "sleeping", "backup_count": 12, "backup_total_bytes": 24835462288,
+                       "latest_backup": {"name": "world-20261205-043500.tar.gz", "t": 1796467002.5, "bytes": 2181996471}}}
+      ],
+      "services_config": {"path": "/home/pi/.config/pi-monitor/services.toml", "found": true, "error": null}
     }
     """#
 

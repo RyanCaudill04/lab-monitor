@@ -25,6 +25,12 @@ struct SettingsView: View {
                     if let testResult { Text(testResult).font(.caption).foregroundStyle(.secondary) }
                 }
             }
+            Section("On the Pi") {
+                TextField("Router container", text: $settings.routerContainer, prompt: Text("pi-router"))
+                TextField("Ping target", text: $settings.pingTarget, prompt: Text("1.1.1.1"))
+                Text("Services are described on the Pi in ~/.config/pi-monitor/services.toml. Compose projects that aren't listed there show up automatically.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Section("Public endpoints") {
                 TextEditor(text: $urlsText)
                     .font(.body.monospaced())

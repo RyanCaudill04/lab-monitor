@@ -1,9 +1,9 @@
 import Foundation
 import Observation
-import UserNotifications
 
-/// The app's single source of truth. Polls the Pi, keeps history,
-/// derives rates from counters and evaluates alerts. Views only read from here.
+/// The coordinator views read from. It schedules polls, feeds results to the
+/// RateTracker and AlertCenter, and runs the few actions the app can take.
+/// The maths and alert bookkeeping live in those two types, not here.
 @MainActor
 @Observable
 final class Monitor {
@@ -17,77 +17,108 @@ final class Monitor {
     private(set) var connection: Connection = .connecting
     private(set) var lastUpdated: Date?
     private(set) var lastPollDuration: TimeInterval?
-    private(set) var history = History()
     private(set) var publicChecks: [PublicCheck] = []
-    private(set) var alerts: [Alert] = []
-    private(set) var alertLog: [AlertEvent] = []
-    /// Per-core and total CPU % computed from the last two polls.
-    private(set) var cpuPercent: Double?
-    private(set) var corePercents: [Double] = []
-    /// Bytes/second, computed from interface counters.
-    private(set) var rates: [String: (rx: Double, tx: Double)] = [:]
+    private(set) var tracker = RateTracker()
+    private(set) var alertCenter = AlertCenter()
 
-    private var previous: Snapshot?
+    private var notifier = AlertNotifier()
     private var failures = 0
     private var lastError: String?
-    private var pollTask: Task<Void, Never>?
-    private var publicTask: Task<Void, Never>?
+    private var loopTask: Task<Void, Never>?
+    private var currentPoll: Task<Void, Never>?
     private var lastPublicCheck = Date.distantPast
-    private let notificationsAvailable: Bool
 
     init(settings: AppSettings) {
         self.settings = settings
-        // UNUserNotificationCenter crashes when the binary isn't inside a .app (e.g. `swift run`).
-        notificationsAvailable = Bundle.main.bundleURL.pathExtension == "app"
-        if notificationsAvailable {
-            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
-        }
+        notifier.requestPermission()
     }
 
     var ssh: SSHClient { SSHClient(host: settings.sshHost) }
 
+    // MARK: - What views read
+
+    var history: History { tracker.history }
+    var cpuPercent: Double? { tracker.cpuPercent }
+    var corePercents: [Double] { tracker.corePercents }
+    var rates: [String: (rx: Double, tx: Double)] { tracker.rates }
+    var alerts: [Alert] { alertCenter.active }
+    var alertLog: [AlertEvent] { alertCenter.log }
+    /// Warnings and criticals only.
+    var problems: [Alert] { alertCenter.problems }
+    func alerts(in category: Alert.Category) -> [Alert] { alertCenter.alerts(in: category) }
+
+    var worstLevel: Level {
+        if case .failed = connection { return .bad }
+        switch alertCenter.worstSeverity {
+        case .critical: return .bad
+        case .warning: return .warn
+        default: return snapshot == nil ? .off : .ok
+        }
+    }
+
+    /// One line for headers and the sidebar: "Updated 4 s ago", "Can't reach raspberrypi", ...
+    var connectionSummary: String {
+        switch connection {
+        case .connecting: return "Connecting to \(settings.sshHost)…"
+        case .failed: return "Can't reach \(settings.sshHost)"
+        case .connected: return "Updated \(Fmt.ago(lastUpdated))"
+        }
+    }
+
     // MARK: - Polling
 
     func start() {
-        guard pollTask == nil else { return }
-        pollTask = Task { [weak self] in
+        guard loopTask == nil else { return }
+        loopTask = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
-                await self.pollOnce()
-                let wait = max(self.settings.interval, 3)
-                try? await Task.sleep(for: .seconds(wait))
+                await self.poll()
+                try? await Task.sleep(for: .seconds(max(self.settings.interval, 3)))
             }
         }
     }
 
     func restart() {
-        pollTask?.cancel()
-        pollTask = nil
+        loopTask?.cancel()
+        loopTask = nil
         start()
     }
 
     func refreshNow() {
-        Task { await pollOnce(); await runPublicChecks(force: true) }
+        Task { await poll(); await runPublicChecks(force: true) }
+    }
+
+    /// Runs one poll. A poll already in flight is cancelled (and its ssh killed),
+    /// so only the newest request updates the app and two never overlap.
+    func poll() async {
+        currentPoll?.cancel()
+        let task = Task { await pollOnce() }
+        currentPoll = task
+        await task.value
     }
 
     private func pollOnce() async {
         let started = Date()
         do {
-            let data = try await ssh.run("python3 -", input: Self.collectorScript, timeout: 30)
+            let command = "python3 - \(shellQuote(settings.collectorArgument))"
+            let data = try await ssh.run(command, input: Self.collectorScript, timeout: 30)
+            try Task.checkCancellation()
             let snap = try Snapshot.decode(data)
-            ingest(snap)
+            if tracker.ingest(snap) {
+                snapshot = snap
+                lastUpdated = Date()
+            }
             failures = 0
             lastError = nil
             connection = .connected
         } catch {
+            if Task.isCancelled { return }   // replaced by a newer poll; it will report instead
             failures += 1
             lastError = error.localizedDescription
             if failures >= 2 || snapshot == nil { connection = .failed(error.localizedDescription) }
         }
         lastPollDuration = Date().timeIntervalSince(started)
-        if Date().timeIntervalSince(lastPublicCheck) > 60 {
-            await runPublicChecks(force: false)
-        }
+        await runPublicChecks(force: false)
         evaluateAlerts()
     }
 
@@ -107,109 +138,16 @@ final class Monitor {
         fatalError("collector.py missing from the app bundle")
     }()
 
-    // MARK: - Turning counters into rates and history
-
-    private func ingest(_ s: Snapshot) {
-        let now = s.date
-        let prev = snapshot
-        previous = prev
-        snapshot = s
-        lastUpdated = Date()
-
-        // CPU % from jiffies deltas
-        if let prev, prev.host.cpuJiffies.count == s.host.cpuJiffies.count {
-            let pcts = zip(prev.host.cpuJiffies, s.host.cpuJiffies).map { a, b -> Double in
-                let total = Double(b[0] - a[0]), idle = Double(b[1] - a[1])
-                return total > 0 ? max(0, min(100, 100 * (1 - idle / total))) : 0
-            }
-            cpuPercent = pcts.first
-            corePercents = Array(pcts.dropFirst())
-        }
-        history.record(Metric.cpu, cpuPercent, at: now)
-        for (i, p) in corePercents.enumerated() { history.record(Metric.core(i), p, at: now) }
-        history.record(Metric.temp, s.host.tempC, at: now)
-        history.record(Metric.mem, s.host.memUsedFraction * 100, at: now)
-
-        // Interface byte rates
-        let dt = prev.map { s.t - $0.t } ?? 0
-        if let prev, dt > 0 {
-            for i in s.interfaces {
-                guard let p = prev.interface(i.name) else { continue }
-                let rx = Double(max(0, i.rxBytes - p.rxBytes)) / dt
-                let tx = Double(max(0, i.txBytes - p.txBytes)) / dt
-                rates[i.name] = (rx, tx)
-            }
-        }
-        if let r = s.router {
-            // From the PS5's point of view: Pi *transmits* on eth0 = PS5 downloads.
-            history.record(Metric.lanDown, rates[r.lanIf]?.tx, at: now)
-            history.record(Metric.lanUp, rates[r.lanIf]?.rx, at: now)
-            history.record(Metric.wanDown, rates[r.wanIf]?.rx, at: now)
-            history.record(Metric.wanUp, rates[r.wanIf]?.tx, at: now)
-            history.record(Metric.flows, Double(r.flows.count), at: now)
-            let recent = r.dnsQueries.filter { ($0.t ?? 0) > s.t - 60 }.count
-            history.record(Metric.dnsRate, Double(recent), at: now)
-        }
-        history.record(Metric.wanPing, s.wan.internet.avgMs, at: now)
-        history.record(Metric.gwPing, s.wan.gateway?.avgMs, at: now)
-
-        // Tunnel request rates (per minute) from Cloudflare's own counters
-        if let prev, dt > 0 {
-            for t in s.tunnels {
-                guard let m = t.metrics, let pm = prev.tunnels.first(where: { $0.name == t.name })?.metrics,
-                      let total = m.totalRequests, let ptotal = pm.totalRequests, total >= ptotal else { continue }
-                history.record(Metric.tunnelReq(t.name), Double(total - ptotal) / dt * 60, at: now)
-                history.record(Metric.tunnelErr(t.name), Double(max(0, (m.requestErrors ?? 0) - (pm.requestErrors ?? 0))) / dt * 60, at: now)
-                history.record(Metric.tunnel5xx(t.name), Double(max(0, m.count5xx - pm.count5xx)) / dt * 60, at: now)
-            }
-        }
-        for c in s.containers {
-            history.record(Metric.containerCPU(c.name), c.stats?.cpuPct, at: now)
-        }
-    }
-
     // MARK: - Alerts
 
     private func evaluateAlerts() {
         let input = AlertInput(snapshot: snapshot, history: history, publicChecks: publicChecks,
                                consecutiveFailures: failures, lastError: lastError,
                                tempWarnC: settings.tempWarnC, spikeMultiplier: settings.spikeMultiplier)
-        let new = AlertRules.evaluate(input)
-        let oldIDs = Set(alerts.map(\.id)), newIDs = Set(new.map(\.id))
-        let now = Date()
-        for a in new where !oldIDs.contains(a.id) {
-            alertLog.insert(AlertEvent(date: now, alert: a, raised: true), at: 0)
-            notify(a)
+        for alert in alertCenter.update(AlertRules.evaluate(input)) {
+            notifier.post(alert, enabled: settings.notificationsEnabled)
         }
-        for a in alerts where !newIDs.contains(a.id) {
-            alertLog.insert(AlertEvent(date: now, alert: a, raised: false), at: 0)
-        }
-        if alertLog.count > 300 { alertLog.removeLast(alertLog.count - 300) }
-        alerts = new
     }
-
-    private var notifiedOnce = Set<String>()
-
-    private func notify(_ alert: Alert) {
-        // Info alerts stay in the app; warnings/criticals become macOS notifications.
-        guard notificationsAvailable, settings.notificationsEnabled, alert.severity >= .warning else { return }
-        // Don't spam on launch for long-standing issues: only notify an id once per app run.
-        guard notifiedOnce.insert(alert.id).inserted else { return }
-        let content = UNMutableNotificationContent()
-        content.title = alert.title
-        content.body = alert.detail
-        content.sound = alert.severity == .critical ? .default : nil
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: alert.id, content: content, trigger: nil))
-    }
-
-    var worstLevel: Level {
-        if case .failed = connection { return .bad }
-        if alerts.contains(where: { $0.severity == .critical }) { return .bad }
-        if alerts.contains(where: { $0.severity == .warning }) { return .warn }
-        return snapshot == nil ? .off : .ok
-    }
-
-    func alerts(in category: Alert.Category) -> [Alert] { alerts.filter { $0.category == category } }
 
     // MARK: - Actions (each one is a single, visible docker/journalctl command)
 
@@ -217,7 +155,7 @@ final class Monitor {
 
     func perform(_ action: ContainerAction, on container: String) async throws {
         _ = try await ssh.runString("docker \(action.rawValue) \(shellQuote(container))", timeout: 60)
-        await pollOnce()
+        await poll()
     }
 
     func logs(for source: LogSource, lines: Int) async throws -> String {

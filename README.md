@@ -1,7 +1,7 @@
 # Pi Monitor
 
 A native macOS app (SwiftUI) for watching the Raspberry Pi 5 (`raspberrypi`): every
-Docker container, host health, the PS5 router, the Cloudflare tunnels and the
+Docker container, host health, the Pi router and the devices on it, the Cloudflare tunnels and the
 services behind them. There's a full "lab console" window plus a menu bar
 companion.
 
@@ -10,8 +10,9 @@ companion.
 ```sh
 sudo xcodebuild -license accept        # once per Xcode install
 ./scripts/build-app.sh --open          # builds build/PiMonitor.app and launches it
-swift test                             # unit tests
-PIMON_LIVE=1 swift test --filter Live  # run the real collector on the Pi and decode it
+swift test                                      # Swift unit tests
+python3 -m unittest discover -s Tests/collector # collector (Python) tests
+PIMON_LIVE=1 swift test --filter Live           # real collector on the Pi, plus the poll-overlap check
 build/PiMonitor.app/Contents/MacOS/PiMonitor --snapshot ~/Desktop/pimon-shots   # PNG of every screen, light + dark
 ```
 
@@ -38,7 +39,7 @@ You don't need anything on the Pi beyond SSH: the app uses your `Host raspberryp
 │ Monitor (poll every 5 s)    │  ssh raspberrypi │ python3 - < collector.py              │
 │  ├ SSHClient ───────────────┼───────────▶│  ├ /proc, /sys, vcgencmd, nmcli, ping │
 │  │   (ControlMaster: one    │            │  ├ docker inspect / stats / top / logs│
-│  │    connection reused)    │◀───────────┼──┤ docker exec ps5-router (leases,    │
+│  │    connection reused)    │◀───────────┼──┤ docker exec pi-router (leases,     │
 │  │        JSON snapshot     │            │  │   conntrack, iptables, dnsmasq log)│
 │  ├ History (1 h ring bufs)  │            │  ├ cloudflared :2024x/metrics + /ready│
 │  ├ AlertRules (pure)        │            │  ├ Minecraft status ping (lazymc)     │
@@ -46,11 +47,33 @@ You don't need anything on the Pi beyond SSH: the app uses your `Host raspberryp
 └─────────────────────────────┘            └───────────────────────────────────────┘
 ```
 
-- **`Sources/PiMonitor/Resources/collector.py`**: the only code that runs on the Pi. It's streamed over SSH on every poll, so updating the app updates the collector, and it prints one JSON snapshot. It **never** outputs container environment variables or command lines (your API keys and tunnel tokens live there), and it scrubs token-shaped strings from log lines.
-- **`Model/Snapshot.swift`**: `Decodable` structs that mirror that JSON.
-- **`Services/Monitor.swift`**: polls, turns counters into rates (CPU %, bytes/s, requests/min) and keeps history for charts.
-- **`Services/AlertRules.swift`**: every alert rule, as a pure function (easy to test).
-- **`Views/`**: one file per sidebar section, plus `MenuBarView` and `SettingsView`.
+- **`Sources/PiMonitor/Resources/collector.py`**: the only code that runs on the Pi. It's streamed over SSH on every poll, so updating the app updates the collector, and it prints one JSON snapshot. It **never** outputs container environment variables or command lines (your API keys and tunnel tokens live there), and it scrubs token-shaped strings from log lines. Its parsers are plain functions with tests in `Tests/collector`.
+- **`Model/`**: data and the maths on it, with no I/O.
+  - `Snapshot.swift`: `Decodable` structs that mirror the JSON, plus shared queries such as `containersByProject`, `tunnel(for:)` and `Router.flows(from:)`. It checks the format version (`expectedSchema` must match the collector's `SCHEMA`).
+  - `RateTracker.swift`: turns counters into CPU %, bytes/s and requests/min, and keeps chart history. Late snapshots are ignored.
+  - `Service+Status.swift`: one definition of a service's health and summary line.
+  - `LogLine.swift`: splits log lines into time, level and message.
+- **`Services/`**: everything that talks to the outside world or decides things.
+  - `Monitor.swift`: the coordinator views read from. A refresh cancels any poll in flight, including its ssh, so two polls never overlap.
+  - `AlertRules.swift`: every rule, as a pure function. `AlertCenter.swift` tracks raised and cleared alerts and posts notifications.
+  - `SSHClient.swift`: runs ssh. Cancelling or timing out kills the process.
+  - `AppSettings.swift`: Mac-side settings.
+- **`Views/`**: one file per screen, built from shared pieces in `Components.swift` (`Card`/`.well()`, `PageHeader`, `StatusRow`, `IconTile`, `Pill`) and `Theme.swift`.
+
+## Configuration
+
+Configuration lives in two places, each describing the machine it's about:
+
+| Where | What | How to change it |
+|---|---|---|
+| **Settings** in the app (this Mac) | SSH host, poll interval, router container (`pi-router`), ping target, public sites, alert thresholds, device names | Settings window |
+| **`~/.config/pi-monitor/services.toml`** on the Pi | Services: names, health checks, tunnel, auto-updater, and a `[service.minecraft]` section for Minecraft extras | Edit `pi/services.toml`, then deploy it (below) |
+
+Every Docker Compose project shows up as a generic service even without the file. The file only adds detail. If it has a mistake, the app says so on the Services screen and falls back to auto-discovery.
+
+```sh
+ssh raspberrypi 'mkdir -p ~/.config/pi-monitor' && scp pi/services.toml raspberrypi:~/.config/pi-monitor/services.toml
+```
 
 ## What it watches
 
@@ -58,7 +81,8 @@ You don't need anything on the Pi beyond SSH: the app uses your `Host raspberryp
 |---|---|
 | Overview | CPU / temperature / memory / disk with sparklines, active alerts, summaries of everything below |
 | Containers | grouped by compose project; CPU history, net/disk IO, health, restarts; start / stop / restart (with confirmation); logs |
-| Router | Path (PS5 → Pi → home router → Internet), LAN throughput chart, WAN latency/loss and Wi‑Fi signal, DHCP leases, live NAT flows, DNS lookups, firewall rules, DHCP log |
+| Pi router | Path (devices → Pi → home router → Internet), LAN throughput chart, WAN latency/loss and Wi‑Fi signal, live NAT flows, DNS lookups, firewall rules, DHCP log |
+| Devices | One card per device on the Pi's network (the PS5 today): status, address, lease, who it's talking to and what it looked up. Rename any device; new ones appear automatically |
 | Cloudflare | each tunnel's edge connections and locations, requests/min, response codes, reconnects, version vs. latest, recent warnings; public endpoint checks through Cloudflare; traffic-spike and 5xx alerts (from the `pi-watchdog` plan) |
 | Services | Minecraft (lazymc awake/sleeping, players, backups), Web app health + auto-updater, local health endpoints |
 | System | CPU/temp/memory charts, per-core load, clocks, fan, throttling, interfaces |
@@ -73,12 +97,12 @@ Alerts that point to a fix show the command with a **Copy** button. The app neve
 - **App icon:** `Assets/AppIcon.svg` ("Stack & Tunnel"). `build-app.sh` renders it to every size with `scripts/render-icon.swift` and packs `AppIcon.icns` with `iconutil`, so editing the SVG and rebuilding is all it takes.
 - **Menu bar:** `Views/MenuBarIcon.swift` draws the same shape as an 18 pt template image, so macOS tints it for light and dark menu bars. It has three states: normal, a dot when there's a warning or critical alert, and dimmed with a slash when the Pi can't be reached.
 
-## The `pi/ps5-router` folder
+## The `pi/pi-router` folder
 
-The router container the app monitors (dnsmasq + NAT, `eth0` → `wlan0`). Deployed on the Pi at `~/ps5-router`:
+The router container the app monitors (dnsmasq + NAT, `eth0` → `wlan0`). Deployed on the Pi at `~/pi-router`:
 
 ```sh
-scp pi/ps5-router/* raspberrypi:~/ps5-router/ && ssh raspberrypi 'cd ~/ps5-router && docker compose up -d --build'
+scp pi/pi-router/* raspberrypi:~/pi-router/ && ssh raspberrypi 'cd ~/pi-router && docker compose up -d --build'
 ```
 
 ## 🧩 Exercises
@@ -86,5 +110,5 @@ scp pi/ps5-router/* raspberrypi:~/ps5-router/ && ssh raspberrypi 'cd ~/ps5-route
 These are deliberately left for you:
 
 1. **Decode the throttle flags.** Implement `ThrottleFlags.describe` in `Model/ThrottleFlags.swift`. The bit layout is in the comment. `swift test` runs `ThrottleFlagsTests`, which are skipped until you start. Your output appears on the System screen.
-2. **Reserve the PS5's IP.** dnsmasq can pin a MAC to an address with `dhcp-host=bc:33:29:00:00:01,192.168.50.10,ps5`. Add it to `pi/ps5-router/dnsmasq.conf`, redeploy, and watch the lease change on the Router screen. Bonus: give the hostname to dnsmasq, so `Lease.displayName` uses it instead of the vendor guess.
+2. **Reserve the PS5's IP.** dnsmasq can pin a MAC to an address with `dhcp-host=bc:33:29:00:00:01,192.168.50.10,ps5`. Add it to `pi/pi-router/dnsmasq.conf`, redeploy, and watch the lease change on the Router screen. Bonus: give the hostname to dnsmasq, so `Lease.displayName` uses it instead of the vendor guess.
 3. **Add your own alert rule.** For example, "PS5 lease is about to expire" or "more than N NAT flows from one device". Add it to `AlertRules.router`, then write a test in `AlertRulesTests` using `SampleSnapshot`.

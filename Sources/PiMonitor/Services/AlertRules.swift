@@ -123,7 +123,7 @@ enum AlertRules {
         var out: [Alert] = []
         if let c = s.container(r.container), c.state != "running" {
             out.append(Alert(id: "rt.container", severity: .critical, category: .router,
-                             title: "Router container is \(c.state)", detail: "The PS5 has no internet until \(r.container) is running."))
+                             title: "Router container is \(c.state)", detail: "Devices on the Pi's network have no internet until \(r.container) is running."))
             return out
         }
         if !r.dnsmasqRunning {
@@ -156,7 +156,7 @@ enum AlertRules {
         }
         if let sig = s.wifi?.signal, sig < 40 {
             out.append(Alert(id: "rt.wifi", severity: .warning, category: .router,
-                             title: "Weak Wi-Fi uplink", detail: "Signal \(sig)% on \(s.wifi?.ssid ?? "Wi-Fi"). Everything the PS5 does goes over this link."))
+                             title: "Weak Wi-Fi uplink", detail: "Signal \(sig)% on \(s.wifi?.ssid ?? "Wi-Fi"). Everything on the Pi's network goes over this link."))
         }
         return out
     }
@@ -212,26 +212,37 @@ enum AlertRules {
         return out
     }
 
-    // MARK: Services
+    // MARK: Services (from services.toml, plus discovered ones)
     static func services(_ s: Snapshot, _ input: AlertInput) -> [Alert] {
         var out: [Alert] = []
-        for c in s.httpChecks where !c.ok {
-            out.append(Alert(id: "svc.http.\(c.url)", severity: .critical, category: .services,
-                             title: "\(c.name) not responding", detail: "\(c.url) → \(c.status.map(String.init) ?? "no response")"))
+        if let error = s.servicesConfig.error {
+            out.append(Alert(id: "svc.config", severity: .warning, category: .services,
+                             title: "services.toml couldn't be read",
+                             detail: "\(s.servicesConfig.path): \(error). Services fall back to auto-discovery until it's fixed."))
         }
-        if let mc = s.minecraft {
-            if !mc.online {
-                out.append(Alert(id: "svc.mc", severity: .critical, category: .services,
-                                 title: "Minecraft not answering", detail: "lazymc didn't respond on port \(mc.statusPort ?? mc.port). \(mc.error ?? "")"))
+        for svc in s.services {
+            for c in svc.checks where !c.ok {
+                out.append(Alert(id: "svc.http.\(c.url)", severity: .critical, category: .services,
+                                 title: "\(svc.name): \(c.name) not responding",
+                                 detail: "\(c.url) → \(c.status.map { "HTTP \($0)" } ?? "no response")"))
             }
-            if let b = mc.latestBackup, input.now.timeIntervalSince(b.date) > 26 * 3600 {
-                out.append(Alert(id: "svc.mc.backup", severity: .warning, category: .services,
-                                 title: "Minecraft backup is stale", detail: "Last backup was \(Fmt.ago(b.date)). They normally run daily."))
+            if let mc = svc.minecraft {
+                if !mc.online {
+                    out.append(Alert(id: "svc.mc.\(svc.name)", severity: .critical, category: .services,
+                                     title: "\(svc.name) isn't answering",
+                                     detail: "lazymc didn't respond on port \(mc.statusPort ?? mc.port). \(mc.error ?? "")"))
+                }
+                if let b = mc.latestBackup, input.now.timeIntervalSince(b.date) > 26 * 3600 {
+                    out.append(Alert(id: "svc.mc.backup.\(svc.name)", severity: .warning, category: .services,
+                                     title: "\(svc.name) backup is stale",
+                                     detail: "Last backup was \(Fmt.ago(b.date)). They normally run daily."))
+                }
             }
-        }
-        if let u = s.updater, let d = u.date, input.now.timeIntervalSince(d) > 15 * 60 {
-            out.append(Alert(id: "svc.updater", severity: .warning, category: .services,
-                             title: "webapp updater is quiet", detail: "No log output since \(Fmt.ago(d)); it normally checks every 5 minutes."))
+            if let u = svc.updater, let d = u.date, input.now.timeIntervalSince(d) > 15 * 60 {
+                out.append(Alert(id: "svc.updater.\(svc.name)", severity: .warning, category: .services,
+                                 title: "\(svc.name) auto-updater is quiet",
+                                 detail: "\(u.container) hasn't logged anything since \(Fmt.ago(d))."))
+            }
         }
         return out
     }

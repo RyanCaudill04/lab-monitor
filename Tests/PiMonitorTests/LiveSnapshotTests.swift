@@ -23,7 +23,23 @@ final class LiveSnapshotTests: XCTestCase {
 
         let alerts = AlertRules.evaluate(AlertInput(snapshot: s, history: History(), publicChecks: [],
                                                     consecutiveFailures: 0, lastError: nil))
-        print("LIVE: \(s.containers.count) containers, \(s.tunnels.count) tunnels, \(s.router?.leases.count ?? 0) leases, collector \(s.collectorMs) ms")
+        XCTAssertFalse(s.services.isEmpty)
+        print("LIVE: \(s.containers.count) containers, \(s.tunnels.count) tunnels, \(s.router?.leases.count ?? 0) leases, "
+              + "\(s.services.map(\.name)) services (file found: \(s.servicesConfig.found)), collector \(s.collectorMs) ms")
         for a in alerts { print("LIVE ALERT [\(a.severity.label)] \(a.title)") }
+    }
+
+    /// A refresh during a poll cancels the older one; the app still ends up connected with one snapshot.
+    @MainActor
+    func testOverlappingPollsCancelTheOlderOne() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PIMON_LIVE"] == "1", "set PIMON_LIVE=1 to run against the Pi")
+        let monitor = Monitor(settings: AppSettings())
+        async let first: Void = monitor.poll()
+        try await Task.sleep(for: .milliseconds(300))
+        await monitor.poll()                 // cancels `first` and kills its ssh
+        await first
+        XCTAssertEqual(monitor.connection, .connected)
+        XCTAssertNotNil(monitor.snapshot)
+        XCTAssertEqual(monitor.history[Metric.temp].count, 1, "only the newest poll was applied")
     }
 }

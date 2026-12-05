@@ -1,8 +1,8 @@
 services:
-  ps5-router:
+  pi-router:
     build: .
-    image: ps5-router:local
-    container_name: ps5-router
+    image: pi-router:local
+    container_name: pi-router
     restart: unless-stopped
     # Router has to see the real eth0/wlan0, so it shares the host's network stack.
     network_mode: host

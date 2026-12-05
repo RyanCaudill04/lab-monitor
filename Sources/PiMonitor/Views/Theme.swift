@@ -12,8 +12,6 @@ enum Theme {
     static let frame = dynamic(light: 0xF2F1EE, dark: 0x18181A)       // window + sidebar
     static let panel = dynamic(light: 0xFFFFFF, dark: 0x222225)       // the content canvas
     static let well = dynamic(light: 0xF7F6F3, dark: 0x2A2A2E)        // sections on the canvas
-    static let inset = well
-    static let bench = frame
     static let hover = dynamicAlpha(light: (0x000000, 0.04), dark: (0xFFFFFF, 0.05))
     static let selection = dynamicAlpha(light: (0x000000, 0.07), dark: (0xFFFFFF, 0.09))
     static let hairline = dynamicAlpha(light: (0x000000, 0.07), dark: (0xFFFFFF, 0.07))

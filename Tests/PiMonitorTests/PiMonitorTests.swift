@@ -7,9 +7,26 @@ final class SnapshotTests: XCTestCase {
         XCTAssertEqual(s.host.cpuCount, 4)
         XCTAssertEqual(s.containers.count, 2)
         XCTAssertNil(s.containers[1].projectName, "empty compose project should read as nil")
-        XCTAssertEqual(s.router?.leases.first?.displayName, "PS5 (Sony)")
+        XCTAssertEqual(s.router?.leases.first?.displayName, "PS5")
         XCTAssertEqual(s.tunnels[0].terminatedLastDay, 3)
-        XCTAssertEqual(s.minecraft?.serverState, "sleeping")
+        XCTAssertEqual(s.services.first { $0.minecraft != nil }?.minecraft?.serverState, "sleeping")
+        XCTAssertEqual(s.containersByProject.map(\.project), ["No project", "pi-router"])
+        XCTAssertEqual(s.host.shortModel, "Raspberry Pi 5")
+    }
+
+    func testSchemaMismatchIsAClearError() {
+        let old = Data(SampleSnapshot.json.replacingOccurrences(of: "\"schema\": 2", with: "\"schema\": 1").utf8)
+        XCTAssertThrowsError(try Snapshot.decode(old)) { error in
+            XCTAssertTrue(error.localizedDescription.contains("format 1"), error.localizedDescription)
+        }
+    }
+
+    func testServiceStatus() throws {
+        let s = try SampleSnapshot.make()
+        let mc = s.services[1]
+        XCTAssertEqual(s.tunnel(for: mc)?.name, "cloudflared", "tunnel named in services.toml")
+        XCTAssertEqual(mc.level(in: s), .bad, "a failing health check makes the service bad")
+        XCTAssertEqual(mc.summary(in: s), "Sleeping, 0 of 20 players")
     }
 
     func testTunnelLevels() throws {
@@ -44,6 +61,12 @@ final class AlertRulesTests: XCTestCase {
         XCTAssertFalse(ids.contains(where: { $0.hasPrefix("rt.") }), "healthy router should raise nothing")
     }
 
+    func testServiceAlertsUseServiceNames() throws {
+        let ids = Set(alerts(try SampleSnapshot.make()).map(\.id))
+        XCTAssertTrue(ids.contains("svc.http.http://127.0.0.1:8081/healthz"))
+        XCTAssertFalse(ids.contains("svc.config"), "services.toml read fine")
+    }
+
     func testUnreachablePi() {
         XCTAssertEqual(alerts(nil, failures: 2).first?.id, "conn.down")
         XCTAssertTrue(alerts(nil, failures: 1).isEmpty)
@@ -65,6 +88,13 @@ final class AlertRulesTests: XCTestCase {
 }
 
 final class FormatTests: XCTestCase {
+    func testCountAndRateParts() {
+        XCTAssertEqual(Fmt.count(1, "device"), "1 device")
+        XCTAssertEqual(Fmt.count(3, "device"), "3 devices")
+        XCTAssertEqual(Fmt.rateParts(125_000).value, "1.0")
+        XCTAssertEqual(Fmt.rateParts(125_000).unit, "Mb/s")
+    }
+
     func testRate() {
         XCTAssertEqual(Fmt.rate(125_000), "1.0 Mb/s")
         XCTAssertEqual(Fmt.rate(100), "800 b/s")
@@ -77,6 +107,81 @@ final class FormatTests: XCTestCase {
         let line = "tunnel run --token eyJhIjoiZmFrZS1hY2NvdW50LWZvci10ZXN0cyJ9"  // fake: {"a":"fake-account-for-tests"}
         XCTAssertFalse(redactSecrets(line).contains("eyJ"))
         XCTAssertEqual(redactSecrets("API_KEY=abc123"), "API_KEY=<redacted>")
+    }
+}
+
+final class RateTrackerTests: XCTestCase {
+    /// The sample snapshot moved forward in time with bigger counters.
+    private func later(by seconds: Double, rxBytes: Int64) throws -> Snapshot {
+        var json = SampleSnapshot.json
+            .replacingOccurrences(of: "\"t\": 1796487000.0", with: "\"t\": \(1796487000.0 + seconds)")
+            .replacingOccurrences(of: "[[1000, 900]", with: "[[2000, 1700]")       // 1000 jiffies, 800 idle -> 20 %
+        json = json.replacingOccurrences(of: "\"rx_bytes\": 1000", with: "\"rx_bytes\": \(rxBytes)")
+        return try Snapshot.decode(Data(json.utf8))
+    }
+
+    func testRatesFromTwoSnapshots() throws {
+        var tracker = RateTracker()
+        XCTAssertTrue(tracker.ingest(try SampleSnapshot.make()))
+        XCTAssertNil(tracker.cpuPercent, "CPU needs two snapshots")
+        XCTAssertTrue(tracker.ingest(try later(by: 5, rxBytes: 6000)))
+        XCTAssertEqual(tracker.cpuPercent ?? 0, 20, accuracy: 0.01)
+        XCTAssertEqual(tracker.rates["eth0"]?.rx ?? 0, 1000, accuracy: 0.01, "5000 bytes over 5 s")
+        XCTAssertEqual(tracker.history.last(Metric.lanUp) ?? 0, 1000, accuracy: 0.01)
+    }
+
+    func testOlderSnapshotIsIgnored() throws {
+        var tracker = RateTracker()
+        tracker.ingest(try later(by: 5, rxBytes: 6000))
+        XCTAssertFalse(tracker.ingest(try SampleSnapshot.make()), "a late poll must not move time backwards")
+        XCTAssertNil(tracker.rates["eth0"])
+    }
+}
+
+final class AlertCenterTests: XCTestCase {
+    private func alert(_ id: String, _ severity: Alert.Severity = .warning) -> Alert {
+        Alert(id: id, severity: severity, category: .system, title: id, detail: "")
+    }
+
+    func testRaiseAndClear() {
+        var center = AlertCenter()
+        XCTAssertEqual(center.update([alert("a"), alert("b", .info)]).map(\.id), ["a", "b"])
+        XCTAssertEqual(center.update([alert("a")]).map(\.id), [], "nothing new")
+        XCTAssertEqual(center.log.first?.raised, false, "b was cleared")
+        XCTAssertEqual(center.problems.map(\.id), ["a"])
+        XCTAssertEqual(center.worstSeverity, .warning)
+    }
+
+    func testLogIsCapped() {
+        var center = AlertCenter()
+        center.logLimit = 3
+        for i in 0..<5 { center.update([alert("x\(i)")]) }
+        XCTAssertEqual(center.log.count, 3)
+    }
+}
+
+final class LogLineTests: XCTestCase {
+    func testDockerLineWithAppTimestamp() {
+        let l = LogLine.parse("2026-12-04T15:02:35.123456789Z 2026-12-04T15:02:35Z WRN Serve tunnel error connIndex=1")[0]
+        XCTAssertNotNil(l.time)
+        XCTAssertEqual(l.level, .warning)
+        XCTAssertEqual(l.message, "WRN Serve tunnel error connIndex=1")
+    }
+
+    func testJournalLine() {
+        let l = LogLine.parse("2026-12-05T10:19:54-06:00 raspberrypi cloudflared[1510]: 2026-12-05T16:19:54Z ERR Connection terminated")[0]
+        XCTAssertNotNil(l.time)
+        XCTAssertEqual(l.level, .error)
+        XCTAssertEqual(l.message, "ERR Connection terminated")
+    }
+
+    func testPlainLineAndGoTimestamp() {
+        let l = LogLine.parse("2026-11-17T00:54:37.016141796Z 2026/11/17 00:54:37 serving /app/sites/admin")[0]
+        XCTAssertEqual(l.level, .plain)
+        XCTAssertEqual(l.message, "serving /app/sites/admin")
+        XCTAssertEqual(LogLine.parse("a\n\nb").count, 2, "blank lines are skipped")
+        XCTAssertEqual(LogLine.parse("2026-12-05T11:41:14.1Z dnsmasq[24]: query[A] ps5.np.playstation.net")[0].message,
+                       "query[A] ps5.np.playstation.net")
     }
 }
 

@@ -1,0 +1,40 @@
+# Pi Monitor services, read by the collector on the Pi.
+# Lives at ~/.config/pi-monitor/services.toml   (deploy: see README)
+#
+# Every Docker Compose project already shows up as a generic service.
+# List a project here only to add a nicer name, health checks, a tunnel,
+# an auto-updater, or Minecraft details.
+#
+# Keys for each [[service]]:
+#   name        shown in the app
+#   project     Docker Compose project whose containers belong to it
+#   containers  optional: explicit container names instead of the project's
+#   checks      optional: HTTP health checks, run from the Pi itself
+#   tunnel      optional: cloudflared container serving it (defaults to the
+#               tunnel in the same Compose project, if there is one)
+#   updater     optional: container whose last log line shows it's alive
+#
+# [service.minecraft] adds lazymc sleep state, players and backups.
+
+[[service]]
+name = "Web app"
+project = "webapp"
+checks = [
+  { name = "Router health", url = "http://127.0.0.1:8080/health" },
+]
+updater = "webapp-updater-1"
+
+[[service]]
+name = "Minecraft"
+project = "minecraft"
+tunnel = "cloudflared"
+checks = [
+  { name = "Admin site", url = "http://127.0.0.1:8081/healthz" },
+  { name = "Play site", url = "http://127.0.0.1:8082/" },
+]
+
+[service.minecraft]
+container = "mc-server"
+status_port = 25565              # lazymc's port: answers without waking the server
+server_dir = "~/minecraft_server"
+backups_dir = "~/backups/minecraft"

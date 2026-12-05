@@ -109,7 +109,7 @@ struct PageHeader<Accessory: View>: View {
             }
             Spacer(minLength: 12)
             accessory
-            Text(status).font(Theme.label).foregroundStyle(.secondary).monospacedDigit()
+            Text(monitor.connectionSummary).font(Theme.label).foregroundStyle(.secondary).monospacedDigit()
             Menu {
                 Picker("Check every", selection: Bindable(settings).interval) {
                     Text("3 seconds").tag(3.0)
@@ -131,13 +131,6 @@ struct PageHeader<Accessory: View>: View {
         .padding(.bottom, 14)
     }
 
-    private var status: String {
-        switch monitor.connection {
-        case .connecting: return "Connecting…"
-        case .failed: return "Can't reach \(settings.sshHost)"
-        case .connected: return "Updated \(Fmt.ago(monitor.lastUpdated))"
-        }
-    }
 }
 
 extension PageHeader where Accessory == EmptyView {
@@ -176,20 +169,6 @@ struct Readout: View {
             Text(caption).font(.caption).foregroundStyle(.secondary).lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-/// Kept for screens that still want a standalone metric card.
-struct MetricCard: View {
-    var label: String
-    var value: String
-    var unit: String = ""
-    var fraction: Double?
-    var caption: String
-    var tint: Color = Theme.series1
-    var samples: [Sample] = []
-    var body: some View {
-        Card { Readout(label: label, value: value, unit: unit, caption: caption, samples: samples, tint: tint) }
     }
 }
 
@@ -268,7 +247,7 @@ struct Pill: View {
             Text(text).font(.caption.weight(.medium))
         }
         .padding(.horizontal, 9).padding(.vertical, 5)
-        .background(Theme.inset, in: Capsule())
+        .background(Theme.well, in: Capsule())
     }
     private var icon: String {
         switch level {
@@ -376,5 +355,38 @@ struct Page<Content: View>: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
+    }
+}
+
+/// "● name ........ value": the one list row used for services, tunnels and container groups.
+struct StatusRow: View {
+    var level: Level
+    var name: String
+    var value: String
+
+    var body: some View {
+        HStack(spacing: 10) {
+            StatusDot(level: level)
+            Text(name).lineLimit(1)
+            Spacer(minLength: 8)
+            Text(value).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+        }
+    }
+}
+
+/// An SF Symbol on a soft indigo tile (devices, services, map nodes).
+struct IconTile: View {
+    var symbol: String
+    var size: CGFloat = 36
+    var highlighted = false
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: size * 0.42, weight: .medium))
+            .foregroundStyle(highlighted ? Color.white : Theme.accent)
+            .frame(width: size, height: size)
+            .background(highlighted ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.accentSoft),
+                        in: RoundedRectangle(cornerRadius: size * 0.27, style: .continuous))
+            .accessibilityHidden(true)
     }
 }

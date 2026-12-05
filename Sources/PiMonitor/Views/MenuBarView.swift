@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Direction B: the compact panel under the menu bar icon.
+/// The compact panel under the menu bar icon.
 struct MenuBarView: View {
     @Environment(Monitor.self) private var monitor
     @Environment(AppSettings.self) private var settings
@@ -11,37 +11,27 @@ struct MenuBarView: View {
             header
             if let s = monitor.snapshot {
                 readouts(s.host)
-                router(s)
+                lan(s)
                 section("Tunnels") {
                     ForEach(s.tunnels.filter(\.isRunning)) { t in
-                        row(t.level, t.name, t.isConnected
-                            ? String(format: "%.0f req/min", monitor.history.last(Metric.tunnelReq(t.name)) ?? 0)
-                            : "Not connected")
+                        StatusRow(level: t.level, name: t.name,
+                                  value: t.isConnected ? String(format: "%.0f req/min", monitor.history.last(Metric.tunnelReq(t.name)) ?? 0) : "Not connected")
                     }
                 }
-                section("Containers") {
-                    let groups = Dictionary(grouping: s.containers) { $0.projectName ?? "No project" }
-                    ForEach(groups.keys.sorted(), id: \.self) { k in
-                        let list = groups[k]!
-                        row(list.filter(\.expectedRunning).map(\.level).max() ?? .off, k,
-                            "\(list.filter(\.isRunning).count) of \(list.count)")
-                    }
+                section("Services") {
+                    ForEach(s.services) { StatusRow(level: $0.level(in: s), name: $0.name, value: $0.summary(in: s)) }
                 }
-                let problems = monitor.alerts.filter { $0.severity >= .warning }
-                if !problems.isEmpty {
+                if !monitor.problems.isEmpty {
                     section("Needs attention") {
-                        ForEach(problems.prefix(3)) { a in
-                            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                Image(systemName: a.severity.symbol).foregroundStyle(a.severity.color)
-                                    .accessibilityLabel(a.severity.label)
-                                Text(a.title).lineLimit(1)
-                            }
-                            .font(.callout)
+                        ForEach(monitor.problems.prefix(3)) { a in
+                            Label(a.title, systemImage: a.severity.symbol)
+                                .foregroundStyle(.primary, a.severity.color)
+                                .lineLimit(1)
                         }
                     }
                 }
             } else {
-                Text(connectionText).foregroundStyle(.secondary).padding(.vertical, 20)
+                Text(monitor.connectionSummary).foregroundStyle(.secondary).padding(.vertical, 20)
             }
             Divider()
             HStack {
@@ -50,7 +40,6 @@ struct MenuBarView: View {
                     NSApp.activate(ignoringOtherApps: true)
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(Theme.accent)
                 Button { monitor.refreshNow() } label: { Image(systemName: "arrow.clockwise") }
                     .help("Refresh now")
                     .accessibilityLabel("Refresh now")
@@ -58,13 +47,10 @@ struct MenuBarView: View {
                 Button("Quit") { NSApp.terminate(nil) }
             }
         }
+        .font(.callout)
         .padding(16)
         .frame(width: 340)
-    }
-
-    private var connectionText: String {
-        if case .failed(let msg) = monitor.connection { return "Can't reach \(settings.sshHost). \(msg)" }
-        return "Connecting to \(settings.sshHost)…"
+        .tint(Theme.accent)
     }
 
     private var header: some View {
@@ -84,9 +70,9 @@ struct MenuBarView: View {
     }
 
     private var summary: String {
-        let warn = monitor.alerts.filter { $0.severity >= .warning }.count
-        let up = monitor.snapshot.map { "up \(Fmt.duration($0.host.uptimeS))" } ?? ""
-        return warn == 0 ? "All good, \(up)" : "\(warn) issue\(warn == 1 ? "" : "s"), \(up)"
+        let n = monitor.problems.count
+        let up = monitor.snapshot.map { ", up \(Fmt.duration($0.host.uptimeS))" } ?? ""
+        return (n == 0 ? "All good" : Fmt.count(n, "issue")) + up
     }
 
     private func readouts(_ h: PiHost) -> some View {
@@ -107,16 +93,15 @@ struct MenuBarView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func router(_ s: Snapshot) -> some View {
-        let lease = s.router?.leases.first
+    private func lan(_ s: Snapshot) -> some View {
+        let leases = s.router?.leases ?? []
+        let title = leases.count == 1 ? settings.name(for: leases[0]) : leases.isEmpty ? "No devices" : Fmt.count(leases.count, "device")
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                Image(systemName: "gamecontroller.fill").foregroundStyle(Theme.accent)
-                    .frame(width: 30, height: 30)
-                    .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                IconTile(symbol: leases.first.map { Vendor.symbol(for: settings.name(for: $0)) } ?? "cable.connector", size: 30)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(lease?.displayName ?? "No LAN devices").font(.callout.weight(.semibold))
-                    Text(lease.map { "\($0.isReachable ? "Online" : "Idle") at \($0.ip)" } ?? "Waiting for DHCP")
+                    Text(title).fontWeight(.semibold)
+                    Text(leases.first.map { "\($0.isReachable ? "Online" : "Idle") at \($0.ip)" } ?? "Waiting for DHCP")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -130,8 +115,7 @@ struct MenuBarView: View {
             Text("Internet ping \(Fmt.ms(s.wan.internet.avgMs)), Wi‑Fi signal \(s.wifi?.signal.map { "\($0)%" } ?? "unknown")")
                 .font(.caption).foregroundStyle(.secondary)
         }
-        .padding(10)
-        .background(Theme.inset, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .well(padding: 10)
     }
 
     private func section<C: View>(_ title: String, @ViewBuilder content: () -> C) -> some View {
@@ -139,15 +123,5 @@ struct MenuBarView: View {
             Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
             content()
         }
-    }
-
-    private func row(_ level: Level, _ name: String, _ value: String) -> some View {
-        HStack(spacing: 8) {
-            StatusDot(level: level, size: 7)
-            Text(name).lineLimit(1)
-            Spacer()
-            Text(value).font(.caption).monospacedDigit().foregroundStyle(.secondary)
-        }
-        .font(.callout)
     }
 }
