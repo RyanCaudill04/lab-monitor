@@ -11,7 +11,7 @@ import unittest
 
 HERE = os.path.dirname(__file__)
 spec = importlib.util.spec_from_file_location(
-    "collector", os.path.join(HERE, "..", "..", "Sources", "PiMonitor", "Resources", "collector.py"))
+    "collector", os.path.join(HERE, "..", "..", "Sources", "LabMonitor", "Resources", "collector.py"))
 collector = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(collector)
 

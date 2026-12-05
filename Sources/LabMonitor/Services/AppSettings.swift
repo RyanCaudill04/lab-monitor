@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 /// App-level settings, stored on this Mac (UserDefaults) and edited in Settings.
-/// Services are described on the Pi instead, in ~/.config/pi-monitor/services.toml.
+/// Services are described on the Pi instead, in ~/.config/lab-monitor/services.toml.
 @Observable
 final class AppSettings {
     private let defaults = UserDefaults.standard

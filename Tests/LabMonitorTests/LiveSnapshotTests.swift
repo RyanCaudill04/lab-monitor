@@ -1,15 +1,15 @@
 import XCTest
-@testable import PiMonitor
+@testable import LabMonitor
 
 /// Runs the real collector on the real Pi and decodes it.
-/// Opt-in, because it needs SSH access:  PIMON_LIVE=1 swift test --filter Live
+/// Opt-in, because it needs SSH access:  LABMON_LIVE=1 swift test --filter Live
 final class LiveSnapshotTests: XCTestCase {
     func testLiveCollectorDecodes() async throws {
-        try XCTSkipUnless(ProcessInfo.processInfo.environment["PIMON_LIVE"] == "1", "set PIMON_LIVE=1 to run against the Pi")
-        let host = ProcessInfo.processInfo.environment["PIMON_HOST"] ?? "raspberrypi"
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["LABMON_LIVE"] == "1", "set LABMON_LIVE=1 to run against the Pi")
+        let host = ProcessInfo.processInfo.environment["LABMON_HOST"] ?? "raspberrypi"
         let script = try Data(contentsOf: URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Sources/PiMonitor/Resources/collector.py"))
+            .appendingPathComponent("Sources/LabMonitor/Resources/collector.py"))
 
         let data = try await SSHClient(host: host).run("python3 -", input: script, timeout: 30)
         let s = try Snapshot.decode(data)
@@ -32,7 +32,7 @@ final class LiveSnapshotTests: XCTestCase {
     /// A refresh during a poll cancels the older one; the app still ends up connected with one snapshot.
     @MainActor
     func testOverlappingPollsCancelTheOlderOne() async throws {
-        try XCTSkipUnless(ProcessInfo.processInfo.environment["PIMON_LIVE"] == "1", "set PIMON_LIVE=1 to run against the Pi")
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["LABMON_LIVE"] == "1", "set LABMON_LIVE=1 to run against the Pi")
         let monitor = Monitor(settings: AppSettings())
         async let first: Void = monitor.poll()
         try await Task.sleep(for: .milliseconds(300))

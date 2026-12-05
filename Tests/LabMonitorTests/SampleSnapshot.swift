@@ -1,5 +1,5 @@
 import Foundation
-@testable import PiMonitor
+@testable import LabMonitor
 
 /// A hand-written snapshot in the exact shape collector.py prints.
 /// (Made up values, so no real tokens/IPs end up in the repo.)
@@ -69,7 +69,7 @@ enum SampleSnapshot {
                        "server_state": "sleeping", "backup_count": 12, "backup_total_bytes": 24835462288,
                        "latest_backup": {"name": "world-20261205-043500.tar.gz", "t": 1796467002.5, "bytes": 2181996471}}}
       ],
-      "services_config": {"path": "/home/pi/.config/pi-monitor/services.toml", "found": true, "error": null}
+      "services_config": {"path": "/home/pi/.config/lab-monitor/services.toml", "found": true, "error": null}
     }
     """#
 

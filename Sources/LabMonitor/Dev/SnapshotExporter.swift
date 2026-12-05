@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Developer tool: renders every screen to PNG with live data, then quits.
 ///
-///   build/PiMonitor.app/Contents/MacOS/PiMonitor --snapshot ~/Desktop/pimon-shots
+///   build/LabMonitor.app/Contents/MacOS/LabMonitor --snapshot ~/Desktop/labmon-shots
 ///
 /// Rendering happens inside the app (no Screen Recording permission needed),
 /// in both light and dark appearance, so design changes can be compared side by side.

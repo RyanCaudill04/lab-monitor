@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The services on the Pi, from ~/.config/pi-monitor/services.toml plus any
+/// The services on the Pi, from ~/.config/lab-monitor/services.toml plus any
 /// Compose project not listed there. One generic card each; services with a
 /// [service.minecraft] table also get the Minecraft panel.
 struct ServicesView: View {

@@ -11,7 +11,7 @@ struct SettingsView: View {
         Form {
             Section("Connection") {
                 TextField("SSH host", text: $settings.sshHost, prompt: Text("raspberrypi"))
-                Text("A Host alias from ~/.ssh/config. Pi Monitor uses your normal ssh and key.")
+                Text("A Host alias from ~/.ssh/config. Lab Monitor uses your normal ssh and key.")
                     .font(.caption).foregroundStyle(.secondary)
                 Picker("Poll every", selection: $settings.interval) {
                     Text("3 seconds").tag(3.0)
@@ -28,7 +28,7 @@ struct SettingsView: View {
             Section("On the Pi") {
                 TextField("Router container", text: $settings.routerContainer, prompt: Text("pi-router"))
                 TextField("Ping target", text: $settings.pingTarget, prompt: Text("1.1.1.1"))
-                Text("Services are described on the Pi in ~/.config/pi-monitor/services.toml. Compose projects that aren't listed there show up automatically.")
+                Text("Services are described on the Pi in ~/.config/lab-monitor/services.toml. Compose projects that aren't listed there show up automatically.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Public endpoints") {

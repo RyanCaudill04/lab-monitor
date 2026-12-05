@@ -24,9 +24,9 @@ enum MenuBarIcon {
         }
         image.isTemplate = true
         image.accessibilityDescription = switch state {
-        case .normal: "Pi Monitor"
-        case .attention: "Pi Monitor, needs attention"
-        case .offline: "Pi Monitor, can't reach the Pi"
+        case .normal: "Lab Monitor"
+        case .attention: "Lab Monitor, needs attention"
+        case .offline: "Lab Monitor, can't reach the Pi"
         }
         cache[state] = image
         return image

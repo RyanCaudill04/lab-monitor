@@ -1,19 +1,19 @@
 #!/bin/sh
-# Builds build/PiMonitor.app from the Swift package (no Xcode project needed).
+# Builds build/LabMonitor.app from the Swift package (no Xcode project needed).
 #   ./scripts/build-app.sh          # build
 #   ./scripts/build-app.sh --open   # build and launch
 set -eu
 cd "$(dirname "$0")/.."
 
-swift build -c release --product PiMonitor
-BIN="$(swift build -c release --show-bin-path)/PiMonitor"
+swift build -c release --product LabMonitor
+BIN="$(swift build -c release --show-bin-path)/LabMonitor"
 
-APP=build/PiMonitor.app
+APP=build/LabMonitor.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN" "$APP/Contents/MacOS/PiMonitor"
+cp "$BIN" "$APP/Contents/MacOS/LabMonitor"
 # The app streams this to the Pi on every poll.
-cp Sources/PiMonitor/Resources/collector.py "$APP/Contents/Resources/collector.py"
+cp Sources/LabMonitor/Resources/collector.py "$APP/Contents/Resources/collector.py"
 
 # App icon: Assets/AppIcon.svg -> every size macOS needs -> AppIcon.icns
 swift scripts/render-icon.swift Assets/AppIcon.svg build/AppIcon.iconset
@@ -24,10 +24,10 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>Pi Monitor</string>
-  <key>CFBundleDisplayName</key><string>Pi Monitor</string>
-  <key>CFBundleIdentifier</key><string>dev.example.PiMonitor</string>
-  <key>CFBundleExecutable</key><string>PiMonitor</string>
+  <key>CFBundleName</key><string>Lab Monitor</string>
+  <key>CFBundleDisplayName</key><string>Lab Monitor</string>
+  <key>CFBundleIdentifier</key><string>dev.example.LabMonitor</string>
+  <key>CFBundleExecutable</key><string>LabMonitor</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>1.0</string>

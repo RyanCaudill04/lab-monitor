@@ -16,7 +16,7 @@ struct AlertsView: View {
                     }
                 }
             }
-            Card("History", subtitle: "since Pi Monitor opened") {
+            Card("History", subtitle: "since Lab Monitor opened") {
                 if monitor.alertLog.isEmpty {
                     Text("Nothing yet.").foregroundStyle(.secondary)
                 }

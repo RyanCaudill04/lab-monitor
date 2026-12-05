@@ -1,5 +1,5 @@
 import XCTest
-@testable import PiMonitor
+@testable import LabMonitor
 
 final class SnapshotTests: XCTestCase {
     func testDecodesCollectorShape() throws {

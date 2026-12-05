@@ -2,7 +2,7 @@
 import PackageDescription
 
 let package = Package(
-    name: "PiMonitor",
+    name: "LabMonitor",
     platforms: [.macOS(.v14)],
     dependencies: [
         // Terminal emulator for the built-in SSH screen (MIT licence).
@@ -10,16 +10,16 @@ let package = Package(
     ],
     targets: [
         .executableTarget(
-            name: "PiMonitor",
+            name: "LabMonitor",
             dependencies: ["SwiftTerm"],
-            path: "Sources/PiMonitor",
+            path: "Sources/LabMonitor",
             resources: [.copy("Resources/collector.py")],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .testTarget(
-            name: "PiMonitorTests",
-            dependencies: ["PiMonitor"],
-            path: "Tests/PiMonitorTests",
+            name: "LabMonitorTests",
+            dependencies: ["LabMonitor"],
+            path: "Tests/LabMonitorTests",
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
     ]

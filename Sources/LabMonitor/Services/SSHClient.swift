@@ -26,7 +26,7 @@ struct SSHClient {
     /// Shares one SSH connection between polls and terminal tabs.
     private static var connectionSharing: [String] {
         let control = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".ssh/pimon-%C").path
+            .appendingPathComponent(".ssh/labmon-%C").path
         return [
             "-o", "ConnectTimeout=5",
             "-o", "ServerAliveInterval=10",

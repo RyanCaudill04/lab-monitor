@@ -93,7 +93,7 @@ struct DeviceCard: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Shown everywhere in Pi Monitor for \(lease.mac).")
+            Text("Shown everywhere in Lab Monitor for \(lease.mac).")
         }
     }
 

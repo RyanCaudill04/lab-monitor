@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pi Monitor collector.
+"""Lab Monitor collector.
 
 Prints ONE JSON snapshot of the Pi to stdout and exits. The Mac app streams this
 file over SSH every poll (`ssh raspberrypi python3 - '<settings json>' < collector.py`),
@@ -8,7 +8,7 @@ so nothing has to be installed on the Pi. Standard library only.
 Two sources of configuration:
   * App settings (router container, ping target, services file path) arrive as
     one JSON argument from the Mac app's Settings window.
-  * Services are described on the Pi in ~/.config/pi-monitor/services.toml.
+  * Services are described on the Pi in ~/.config/lab-monitor/services.toml.
     Anything not listed there is auto-discovered: one generic service per
     Docker Compose project.
 
@@ -33,7 +33,7 @@ SCHEMA = 3  # bump whenever the JSON shape changes; the app refuses a mismatch
 DEFAULTS = {  # overridden by the app's settings argument
     "router_container": "pi-router",
     "ping_target": "1.1.1.1",
-    "services_file": "~/.config/pi-monitor/services.toml",
+    "services_file": "~/.config/lab-monitor/services.toml",
 }
 CONFIG = dict(DEFAULTS)
 CLOUDFLARED_PORTS = range(20241, 20246)  # cloudflared's default metrics ports

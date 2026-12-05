@@ -1,7 +1,7 @@
 import SwiftUI
 import Charts
 
-/// Pi Monitor's visual system.
+/// Lab Monitor's visual system.
 ///
 /// Structure follows calm desktop apps like Claude's: the sidebar sits on the
 /// window frame, content lives on one rounded canvas, and sections are soft

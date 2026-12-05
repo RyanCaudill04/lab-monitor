@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main
-struct PiMonitorApp: App {
+struct LabMonitorApp: App {
     @State private var settings: AppSettings
     @State private var monitor: Monitor
     /// Terminal tabs live here, so they stay open while you switch screens.
@@ -19,7 +19,7 @@ struct PiMonitorApp: App {
 
     var body: some Scene {
         // Direction A: the full "lab console" window
-        Window("Pi Monitor", id: "main") {
+        Window("Lab Monitor", id: "main") {
             ContentView()
                 .environment(monitor)
                 .environment(settings)

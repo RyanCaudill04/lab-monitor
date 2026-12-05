@@ -20,7 +20,7 @@ import Foundation
 /// "Under-voltage since boot", "Throttled since boot"].
 ///
 /// Hint: `value & (1 << bit) != 0` tests a single bit.
-/// Tests waiting for you: Tests/PiMonitorTests/ThrottleFlagsTests.swift
+/// Tests waiting for you: Tests/LabMonitorTests/ThrottleFlagsTests.swift
 /// Until you write it, the System screen shows the raw hex value instead.
 enum ThrottleFlags {
     static func describe(_ value: Int) -> [String] {

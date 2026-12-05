@@ -30,7 +30,7 @@ struct RouterView: View {
             }
         } else {
             ContentUnavailableView("No router container", systemImage: "wifi.router",
-                                   description: Text("Pi Monitor looks for a container named pi-router."))
+                                   description: Text("Lab Monitor looks for a container named pi-router."))
         }
     }
 

@@ -38,7 +38,7 @@ enum PublicChecker {
             return PublicCheck(url: urlString, status: nil, latencyMs: nil, cfRay: nil, error: "Bad URL", checkedAt: Date())
         }
         var req = URLRequest(url: url)
-        req.setValue("PiMonitor/1.0 (uptime check)", forHTTPHeaderField: "User-Agent")
+        req.setValue("LabMonitor/1.0 (uptime check)", forHTTPHeaderField: "User-Agent")
         let start = Date()
         do {
             let (_, resp) = try await session.data(for: req)

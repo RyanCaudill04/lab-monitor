@@ -35,7 +35,7 @@ struct MenuBarView: View {
             }
             Divider()
             HStack {
-                Button("Open Pi Monitor") {
+                Button("Open Lab Monitor") {
                     openWindow(id: "main")
                     NSApp.activate(ignoringOtherApps: true)
                 }

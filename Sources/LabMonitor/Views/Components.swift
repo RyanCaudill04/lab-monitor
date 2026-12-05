@@ -124,7 +124,7 @@ struct PageHeader<Accessory: View>: View {
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
-            .help("Refresh now. Hold for how often Pi Monitor checks.")
+            .help("Refresh now. Hold for how often Lab Monitor checks.")
         }
         .padding(.horizontal, Theme.margin)
         .padding(.top, 22)

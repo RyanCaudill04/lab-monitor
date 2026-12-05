@@ -99,7 +99,7 @@ struct Sidebar: View {
                     .resizable().frame(width: 30, height: 30)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Pi Monitor").font(.system(size: 14, weight: .semibold))
+                    Text("Lab Monitor").font(.system(size: 14, weight: .semibold))
                     HStack(spacing: 5) {
                         StatusDot(level: monitor.worstLevel == .off ? .warn : monitor.worstLevel, size: 6)
                         Text(statusLine).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)

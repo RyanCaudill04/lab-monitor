@@ -1,4 +1,4 @@
-# Pi Monitor
+# Lab Monitor
 
 A native macOS app (SwiftUI) for watching the Raspberry Pi 5 (`raspberrypi`): every
 Docker container, host health, the Pi router and the devices on it, the Cloudflare tunnels and the
@@ -9,11 +9,11 @@ companion.
 
 ```sh
 sudo xcodebuild -license accept        # once per Xcode install
-./scripts/build-app.sh --open          # builds build/PiMonitor.app and launches it
+./scripts/build-app.sh --open          # builds build/LabMonitor.app and launches it
 swift test                                      # Swift unit tests
 python3 -m unittest discover -s Tests/collector # collector (Python) tests
-PIMON_LIVE=1 swift test --filter Live           # real collector on the Pi, plus the poll-overlap check
-build/PiMonitor.app/Contents/MacOS/PiMonitor --snapshot ~/Desktop/pimon-shots   # PNG of every screen, light + dark
+LABMON_LIVE=1 swift test --filter Live           # real collector on the Pi, plus the poll-overlap check
+build/LabMonitor.app/Contents/MacOS/LabMonitor --snapshot ~/Desktop/labmon-shots   # PNG of every screen, light + dark
 ```
 
 The snapshot mode renders each screen inside the app with live data, so you can compare design changes before and after without needing Screen Recording permission.
@@ -47,7 +47,7 @@ You don't need anything on the Pi beyond SSH: the app uses your `Host raspberryp
 └─────────────────────────────┘            └───────────────────────────────────────┘
 ```
 
-- **`Sources/PiMonitor/Resources/collector.py`**: the only code that runs on the Pi. It's streamed over SSH on every poll, so updating the app updates the collector, and it prints one JSON snapshot. It **never** outputs container environment variables or command lines (your API keys and tunnel tokens live there), and it scrubs token-shaped strings from log lines. Its parsers are plain functions with tests in `Tests/collector`.
+- **`Sources/LabMonitor/Resources/collector.py`**: the only code that runs on the Pi. It's streamed over SSH on every poll, so updating the app updates the collector, and it prints one JSON snapshot. It **never** outputs container environment variables or command lines (your API keys and tunnel tokens live there), and it scrubs token-shaped strings from log lines. Its parsers are plain functions with tests in `Tests/collector`.
 - **`Model/`**: data and the maths on it, with no I/O.
   - `Snapshot.swift`: `Decodable` structs that mirror the JSON, plus shared queries such as `containersByProject`, `tunnel(for:)` and `Router.flows(from:)`. It checks the format version (`expectedSchema` must match the collector's `SCHEMA`).
   - `RateTracker.swift`: turns counters into CPU %, bytes/s and requests/min, and keeps chart history. Late snapshots are ignored.
@@ -67,12 +67,12 @@ Configuration lives in two places, each describing the machine it's about:
 | Where | What | How to change it |
 |---|---|---|
 | **Settings** in the app (this Mac) | SSH host, poll interval, router container (`pi-router`), ping target, public sites, alert thresholds, device names | Settings window |
-| **`~/.config/pi-monitor/services.toml`** on the Pi | Services: names, health checks, tunnel, auto-updater, and a `[service.minecraft]` section for Minecraft extras | Edit `pi/services.toml`, then deploy it (below) |
+| **`~/.config/lab-monitor/services.toml`** on the Pi | Services: names, health checks, tunnel, auto-updater, and a `[service.minecraft]` section for Minecraft extras | Edit `pi/services.toml`, then deploy it (below) |
 
 Every Docker Compose project shows up as a generic service even without the file. The file only adds detail. If it has a mistake, the app says so on the Services screen and falls back to auto-discovery.
 
 ```sh
-ssh raspberrypi 'mkdir -p ~/.config/pi-monitor' && scp pi/services.toml raspberrypi:~/.config/pi-monitor/services.toml
+ssh raspberrypi 'mkdir -p ~/.config/lab-monitor' && scp pi/services.toml raspberrypi:~/.config/lab-monitor/services.toml
 ```
 
 ## What it watches
