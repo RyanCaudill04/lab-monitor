@@ -5,9 +5,10 @@
 1. Downloads the recipe's URL into ~/lab-apps/<id>: git repositories are cloned, .tar/.zip
    archives unpacked, anything else (a compose.yaml, a script) saved as is. Files already
    in the folder (data kept from an earlier install) are never overwritten.
-2. Writes the app's details to .lab/app.json and each command to .lab/<command>.sh,
+2. Writes the recipe's files (such as a generated compose.yaml) into the folder.
+3. Writes the app's details to .lab/app.json and each command to .lab/<command>.sh,
    so they can be read and edited on the Pi.
-3. Runs .lab/setup.sh in the app's folder.
+4. Runs .lab/setup.sh in the app's folder.
 
 Progress goes to stdout, problems to stderr, and it exits non-zero if a step fails.
 Standard library only.
@@ -39,6 +40,9 @@ def validate(recipe):
     url = (recipe.get("url") or "").strip()
     if url and not re.match(r"(https?://|ssh://|git@)", url):
         raise InstallError("The download URL must start with https://, http://, ssh:// or git@.")
+    for name in recipe.get("files") or {}:
+        if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._-]*|\.env", name):
+            raise InstallError(f"Can't write a file called {name!r}: use a plain file name.")
     port = recipe.get("web_port")
     if port is not None and not (isinstance(port, int) and 0 < port < 65536):
         raise InstallError("The web port must be a number from 1 to 65535.")
@@ -144,6 +148,9 @@ def install(recipe):
             merge(staging, folder)
         finally:
             shutil.rmtree(staging, ignore_errors=True)
+    for name, text in (recipe.get("files") or {}).items():
+        with open(os.path.join(folder, name), "w") as f:
+            f.write(text if text.endswith("\n") else text + "\n")
     write_lab(folder, recipe)
     if (recipe.get("setup") or "").strip():
         print("Running setup", flush=True)

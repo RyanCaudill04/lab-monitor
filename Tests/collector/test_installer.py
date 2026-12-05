@@ -101,6 +101,18 @@ class Installing(unittest.TestCase):
             with self.assertRaises(installer.InstallError):
                 installer.install({"id": "hello", "name": "Hello"})
 
+    def test_recipe_files_are_written_before_setup(self):
+        with tempfile.TemporaryDirectory() as apps:
+            installer.APPS_DIR = apps
+            installer.install({"id": "web", "name": "Web", "files": {"compose.yaml": "services: {}", ".env": "A=1"},
+                               "setup": "test -f compose.yaml && test -f .env"})
+            self.assertEqual(read(apps, "web", "compose.yaml"), "services: {}\n")
+
+    def test_file_names_cannot_leave_the_folder(self):
+        for name in ["../x", "a/b", ".lab", ".", ""]:
+            with self.assertRaises(installer.InstallError, msg=name):
+                installer.validate({"id": "ok", "files": {name: ""}})
+
     def test_failing_setup_reports_its_output_and_keeps_the_app(self):
         with tempfile.TemporaryDirectory() as apps:
             installer.APPS_DIR = apps

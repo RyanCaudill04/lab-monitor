@@ -41,9 +41,13 @@ enum SnapshotExporter {
                 .background(Theme.panel)   // the real menu bar panel draws its own material here
             await render(menu, size: NSSize(width: 360, height: 640), appearance: appearance,
                          to: dir.appendingPathComponent("menubar-\(suffix).png"), fitHeight: true)
-            for (recipe, name) in [(AppPresets.jellyfin, "install-preset"), (AppRecipe(), "install-custom")] {
-                let sheet = InstallSheet(recipe: recipe, taken: []).environment(apps)
-                await render(sheet, size: NSSize(width: 560, height: 700), appearance: appearance,
+            var custom = AppDraft(kind: .other)
+            custom.name = "Uptime Kuma"
+            custom.id = "uptime-kuma"
+            for (preset, name): (AppDraft?, String) in [(AppPresets.vaultwarden, "install-preset"), (nil, "install-types"),
+                                                        (AppDraft(kind: .git), "install-git"), (custom, "install-other")] {
+                let sheet = InstallSheet(preset: preset, taken: []).environment(apps)
+                await render(sheet, size: NSSize(width: 580, height: 680), appearance: appearance,
                              to: dir.appendingPathComponent("\(name)-\(suffix).png"))
             }
         }

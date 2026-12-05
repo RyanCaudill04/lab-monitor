@@ -158,16 +158,70 @@ final class UsageTests: XCTestCase {
 }
 
 final class AppRecipeTests: XCTestCase {
-    func testPresetsAreOnlyReachableThroughTheTunnel() {
-        for app in AppPresets.all {
-            let port = try! XCTUnwrap(app.webPort)
-            XCTAssertTrue(app.setup.contains("\"127.0.0.1:\(port):"), "\(app.id) must bind its web port to loopback only")
-            XCTAssertNil(app.setup.range(of: #"- "\d+:\d+""#, options: .regularExpression), "\(app.id) publishes a port on all interfaces")
-            XCTAssertTrue(AppRecipe.isValidID(app.id))
-            XCTAssertFalse(app.update.isEmpty || app.uninstall.isEmpty)
+    func testPresetsAreOnlyReachableThroughTheTunnel() throws {
+        for preset in AppPresets.all {
+            XCTAssertNil(preset.problem(taken: []), preset.id)
+            let compose = try XCTUnwrap(preset.recipe().files["compose.yaml"])
+            XCTAssertTrue(compose.contains("\"127.0.0.1:\(preset.webPort):"), "\(preset.id) must bind its web port to loopback only")
+            XCTAssertNil(compose.range(of: #"- "\d+:\d+""#, options: .regularExpression), "\(preset.id) publishes a port on all interfaces")
         }
         XCTAssertEqual(Set(AppPresets.all.map(\.id)).count, AppPresets.all.count, "ids are unique")
-        XCTAssertEqual(Set(AppPresets.all.compactMap(\.webPort)).count, AppPresets.all.count, "ports are unique")
+        XCTAssertEqual(Set(AppPresets.all.map(\.webPort)).count, AppPresets.all.count, "ports are unique")
+    }
+
+    func testImageFieldsBecomeAComposeFile() {
+        let r = AppPresets.vaultwarden.recipe()
+        XCTAssertEqual(r.files["compose.yaml"], """
+        services:
+          vaultwarden:
+            image: "vaultwarden/server:latest"
+            container_name: vaultwarden
+            restart: unless-stopped
+            environment:
+              DOMAIN: "http://localhost:8222"
+              SIGNUPS_ALLOWED: "true"
+            volumes:
+              - "./data:/data"
+            ports:
+              - "127.0.0.1:8222:80"   # open it through Lab Monitor
+
+        """)
+        XCTAssertEqual(r.setup, "mkdir -p './data'\ndocker compose up -d --quiet-pull")
+        XCTAssertEqual(r.uninstall, "docker compose down")
+        XCTAssertEqual(r.url, "")
+    }
+
+    func testOnlyYourOwnFoldersAreCreated() {
+        XCTAssertEqual(AppDraft.ownFolder("./data:/data"), "'./data'")
+        XCTAssertEqual(AppDraft.ownFolder("${HOME}/media:/media:ro"), "\"$HOME/\"'media'")
+        XCTAssertEqual(AppDraft.ownFolder("~/it's here:/x"), "\"$HOME/\"'it'\\''s here'")
+        XCTAssertNil(AppDraft.ownFolder("/var/run/docker.sock:/var/run/docker.sock"))
+        XCTAssertNil(AppDraft.ownFolder("named-volume:/data"))
+    }
+
+    func testEachKindChecksItsOwnFields() {
+        var c = AppDraft(kind: .container)
+        c.name = "Kuma"; c.id = "kuma"
+        XCTAssertNotNil(c.problem(taken: []), "needs an image")
+        c.image = "louislam/uptime-kuma:1"
+        XCTAssertNil(c.problem(taken: []))
+        c.volumes = "data"
+        XCTAssertNotNil(c.problem(taken: []), "a volume needs folder:path")
+        c.volumes = "./data:/app/data"; c.environment = "1BAD=x"
+        XCTAssertNotNil(c.problem(taken: []), "env keys can't start with a digit")
+        c.environment = "TZ=Europe/London"; c.containerPort = "3001"
+        XCTAssertNotNil(c.problem(taken: []), "a container port needs a web port")
+        c.webPort = "3001"
+        XCTAssertNil(c.problem(taken: []))
+        XCTAssertNotNil(c.problem(taken: ["kuma"]), "folder in use")
+
+        var g = AppDraft(kind: .git)
+        g.name = "Thing"; g.id = "thing"
+        XCTAssertNotNil(g.problem(taken: []), "needs a repo URL")
+        g.url = "https://github.com/owner/thing"
+        XCTAssertNil(g.problem(taken: []))
+        XCTAssertTrue(g.recipe().setup.contains("docker compose up -d --build"))
+        XCTAssertTrue(g.recipe().files.isEmpty)
     }
 
     func testSlugMakesAValidFolderName() {
@@ -179,10 +233,10 @@ final class AppRecipeTests: XCTestCase {
     }
 
     func testRecipeSentToThePiHasOnlyInstallFields() throws {
-        let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(AppPresets.vaultwarden)) as! [String: Any]
+        let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(AppPresets.vaultwarden.recipe())) as! [String: Any]
         XCTAssertEqual(json["web_port"] as? Int, 8222)
-        XCTAssertNil(json["memory"])
-        XCTAssertNil(json["firstRun"])
+        XCTAssertNotNil((json["files"] as? [String: String])?["compose.yaml"])
+        XCTAssertEqual(Set(json.keys), ["id", "name", "summary", "symbol", "url", "web_port", "files", "setup", "update", "uninstall", "start", "stop"])
     }
 }
 

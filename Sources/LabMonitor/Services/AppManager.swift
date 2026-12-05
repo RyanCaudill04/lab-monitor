@@ -24,7 +24,8 @@ final class AppManager {
     func isBusy(_ key: String) -> String? { busy[key] }
 
     /// Throws with the installer's output when a step fails, so the install form can show it.
-    func install(_ recipe: AppRecipe) async throws {
+    /// `note` is shown once it's installed (a preset's first-run tip).
+    func install(_ recipe: AppRecipe, note: String? = nil) async throws {
         busy[recipe.id] = "Installing…"
         defer { busy[recipe.id] = nil }
         let json = String(decoding: try JSONEncoder().encode(recipe), as: UTF8.self)
@@ -35,7 +36,7 @@ final class AppManager {
             throw error
         }
         await monitor.poll()
-        if let note = recipe.firstRun { notice = Notice(title: "\(recipe.name) is installed", message: note) }
+        if let note { notice = Notice(title: "\(recipe.name) is installed", message: note) }
     }
 
     func update(_ service: Service) async {

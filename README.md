@@ -97,10 +97,16 @@ Alerts that point to a fix show the command with a **Copy** button. The app neve
 
 ### Apps and the SSH tunnel
 
-**Installing.** *Add apps* has presets and a *Custom app* form. Either way you get the same form: a name, an optional download URL, an optional web port, and setup commands, plus optional update, uninstall, start and stop commands. Presets are just that form filled in (see `Model/AppRecipe.swift`), so you can change them before installing. On install, `installer.py`:
+**Installing.** *Add apps* has presets and *Custom app*. A custom app starts with its type, and each type gets its own short form:
+
+- **Container**: an image, its web port, folders to keep and environment variables. Lab Monitor writes the `compose.yaml` (web port on `127.0.0.1`), creates the folders as you, and fills in update and uninstall. Switch to **Compose file** to paste your own instead.
+- **Git repo**: a repository with its own compose file. It's cloned, then built and run with `docker compose up -d --build`; update pulls and rebuilds. The commands can be changed.
+- **Other**: a download URL plus your own setup, update, uninstall, start and stop commands.
+
+Presets are container forms filled in (see `Model/AppRecipe.swift`), so you can change them before installing. Every type becomes the same recipe, and `installer.py`:
 
 1. downloads the URL into `~/lab-apps/<folder>` on the Pi: a git repository is cloned, a `.tar` / `.zip` archive unpacked (a single top folder is lifted up), anything else saved as is. Files already there, such as data kept from an earlier install, are never overwritten;
-2. saves the app's details to `.lab/app.json` and each command to `.lab/<command>.sh`;
+2. writes the recipe's files (a generated `compose.yaml`), then saves the app's details to `.lab/app.json` and each command to `.lab/<command>.sh`;
 3. runs `.lab/setup.sh` with `sh` in that folder, as your user. It stops at the first failing command, and the form shows the output.
 
 Commands run on your Pi exactly as written, so only use URLs and commands you trust. To change one later, edit its file in `.lab/` on the Pi. An app's containers are the ones whose Compose file lives in its folder; apps that aren't containers use their start and stop commands, and their status comes from their web port. Uninstall runs the uninstall command, then removes `.lab` (keeping the data for a reinstall) or the whole folder.

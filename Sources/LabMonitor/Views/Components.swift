@@ -390,3 +390,167 @@ struct IconTile: View {
             .accessibilityHidden(true)
     }
 }
+
+// MARK: - Forms
+// The app's own form pieces: inputs are soft wells with an indigo ring while focused,
+// labels sit above them, hints below. Used by the install sheet.
+
+/// A label above any input, with an optional hint below it.
+struct Field<Content: View>: View {
+    var label: String
+    var hint: String?
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(label).font(.system(size: 12.5, weight: .medium)).foregroundStyle(.secondary)
+            content
+            if let hint { Text(hint).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// A one-line text input. `prefix` shows fixed text before what you type (e.g. a folder path).
+struct InputField: View {
+    var placeholder: String
+    @Binding var text: String
+    var prefix: String?
+    var monospaced = false
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if let prefix { Text(prefix).foregroundStyle(.secondary) }
+            TextField("", text: $text, prompt: Text(placeholder).foregroundStyle(.tertiary))
+                .textFieldStyle(.plain)
+                .focused($focused)
+        }
+        .font(monospaced ? Theme.mono : Theme.body)
+        .padding(.horizontal, 11).padding(.vertical, 8)
+        .inputWell(focused: focused)
+        .onTapGesture { focused = true }
+    }
+}
+
+/// A multi-line, monospaced input for commands, files and lists. Scrolls inside a fixed height.
+struct CodeField: View {
+    @Binding var text: String
+    var placeholder = ""
+    var height: CGFloat = 90
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        TextEditor(text: $text)
+            .font(Theme.mono)
+            .autocorrectionDisabled()
+            .scrollContentBackground(.hidden)
+            .focused($focused)
+            .padding(.horizontal, 6).padding(.vertical, 7)
+            .frame(height: height)
+            .overlay(alignment: .topLeading) {
+                if text.isEmpty {
+                    Text(placeholder).font(Theme.mono).foregroundStyle(.tertiary)
+                        .padding(.horizontal, 11).padding(.vertical, 7).allowsHitTesting(false)
+                }
+            }
+            .inputWell(focused: focused)
+    }
+}
+
+extension View {
+    /// The input look: a well with a hairline, and an indigo ring while focused.
+    func inputWell(focused: Bool) -> some View {
+        background(Theme.well, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(focused ? Theme.accent.opacity(0.8) : Theme.hairline, lineWidth: focused ? 1.5 : 1))
+            .animation(.easeOut(duration: 0.12), value: focused)
+    }
+}
+
+/// Two or more choices as pills on a track (in place of a switch or segmented control).
+struct PillPicker<Value: Hashable>: View {
+    var options: [(value: Value, label: String)]
+    @Binding var selection: Value
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options, id: \.value) { option in
+                let on = option.value == selection
+                Button { selection = option.value } label: {
+                    Text(option.label).font(.system(size: 12.5, weight: on ? .semibold : .regular))
+                        .padding(.horizontal, 12).padding(.vertical, 5)
+                        .foregroundStyle(on ? Color.primary : Color.secondary)
+                        .background(on ? Theme.panel : .clear, in: Capsule())
+                        .shadow(color: .black.opacity(on ? 0.08 : 0), radius: 1.5, y: 0.5)
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(3)
+        .background(Theme.well, in: Capsule())
+        .overlay(Capsule().strokeBorder(Theme.hairline))
+        .animation(.easeOut(duration: 0.15), value: selection)
+    }
+}
+
+/// A large choice: icon, title and one line, the whole row clickable.
+struct ChoiceCard: View {
+    var symbol: String
+    var title: String
+    var detail: String
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                IconTile(symbol: symbol, size: 40)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.system(size: 14.5, weight: .semibold))
+                    Text(detail).font(Theme.label).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(.tertiary)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(WellButtonStyle())
+    }
+}
+
+/// A well that darkens on hover and press. For cards that act as buttons.
+struct WellButtonStyle: ButtonStyle {
+    @State private var hovering = false
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(Theme.well, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
+                .fill(configuration.isPressed ? Theme.selection : hovering ? Theme.hover : .clear))
+            .contentShape(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+            .onHover { hovering = $0 }
+    }
+}
+
+/// The main action: an indigo capsule. `.secondary` is the quiet one beside it (Cancel).
+struct ActionButtonStyle: ButtonStyle {
+    var prominent = true
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 13, weight: .semibold))
+            .padding(.horizontal, 16).padding(.vertical, 7)
+            .foregroundStyle(prominent ? Color.white : Color.primary)
+            .background(prominent ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.well), in: Capsule())
+            .overlay(Capsule().strokeBorder(prominent ? .clear : Theme.hairline))
+            .opacity(!enabled ? 0.45 : configuration.isPressed ? 0.8 : 1)
+            .contentShape(Capsule())
+    }
+}
+
+extension ButtonStyle where Self == ActionButtonStyle {
+    static var action: ActionButtonStyle { ActionButtonStyle() }
+    static var quietAction: ActionButtonStyle { ActionButtonStyle(prominent: false) }
+}

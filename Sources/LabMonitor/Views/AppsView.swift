@@ -5,7 +5,7 @@ import SwiftUI
 struct AppsView: View {
     @Environment(Monitor.self) private var monitor
     @Environment(AppManager.self) private var apps
-    @State private var draft: AppRecipe?
+    @State private var request: InstallRequest?
 
     private let columns = [GridItem(.adaptive(minimum: 250), spacing: 14)]
 
@@ -27,11 +27,11 @@ struct AppsView: View {
                 }
                 Text("Add apps").font(Theme.panelTitle).padding(.top, 6)
                 LazyVGrid(columns: columns, alignment: .leading, spacing: 14) {
-                    ForEach(presets) { preset in AddAppTile(recipe: preset) { draft = preset } }
-                    AddAppTile(recipe: nil) { draft = AppRecipe() }
+                    ForEach(presets, id: \.id) { preset in AddAppTile(preset: preset) { request = InstallRequest(preset: preset) } }
+                    AddAppTile(preset: nil) { request = InstallRequest(preset: nil) }
                 }
             }
-            .sheet(item: $draft) { InstallSheet(recipe: $0, taken: installed) }
+            .sheet(item: $request) { InstallSheet(preset: $0.preset, taken: installed) }
             .alert(apps.notice?.title ?? "", isPresented: Binding(
                 get: { apps.notice != nil }, set: { if !$0 { apps.notice = nil } })) {
                 Button("OK") {}
@@ -147,24 +147,30 @@ private struct AppTile: View {
     }
 }
 
-/// A preset that isn't installed yet, or (with no recipe) the tile for a custom app.
+/// Opening the install sheet, for a preset or (with none) a custom app.
+private struct InstallRequest: Identifiable {
+    let id = UUID()
+    let preset: AppDraft?
+}
+
+/// A preset that isn't installed yet, or (with no preset) the tile for a custom app.
 private struct AddAppTile: View {
     @Environment(AppManager.self) private var apps
-    var recipe: AppRecipe?
+    var preset: AppDraft?
     var install: () -> Void
 
     var body: some View {
-        let busy = recipe.flatMap { apps.isBusy($0.id) }
+        let busy = preset.flatMap { apps.isBusy($0.id) }
         VStack(alignment: .leading, spacing: 10) {
-            IconTile(symbol: recipe?.symbol ?? "plus", size: 44)
+            IconTile(symbol: preset?.symbol ?? "plus", size: 44)
             VStack(alignment: .leading, spacing: 3) {
-                Text(recipe?.name ?? "Custom app").font(.system(size: 16, weight: .semibold))
-                Text(recipe?.summary ?? "Install anything from a download URL and your own setup commands.")
+                Text(preset?.name ?? "Custom app").font(.system(size: 16, weight: .semibold))
+                Text(preset?.summary ?? "A container, a Git repo, or anything with your own setup commands.")
                     .font(Theme.label).foregroundStyle(.secondary).lineLimit(2)
             }
             Spacer(minLength: 0)
             HStack {
-                if let memory = recipe?.memory {
+                if let memory = preset?.memory {
                     Text("Uses \(memory)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer()
@@ -172,8 +178,7 @@ private struct AddAppTile: View {
                     ProgressView().controlSize(.small)
                     Text(busy).font(.caption)
                 } else {
-                    Button(recipe == nil ? "Set Up…" : "Install…", action: install)
-                        .buttonStyle(.borderedProminent).controlSize(.small)
+                    Button(preset == nil ? "Set Up…" : "Install…", action: install).buttonStyle(.action)
                 }
             }
         }

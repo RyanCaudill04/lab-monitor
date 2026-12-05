@@ -1,153 +1,252 @@
 import SwiftUI
 
-/// The form for installing an app: a preset filled in, or blank for a custom app.
+/// Installing an app. A custom app starts with a choice of type (Container, Git repo, Other);
+/// each type then gets its own short form. A preset skips straight to its form, filled in.
 /// Install shows a spinner until the Pi is done; if a step fails, its output appears here.
 struct InstallSheet: View {
     @Environment(AppManager.self) private var apps
     @Environment(\.dismiss) private var dismiss
-    @State private var recipe: AppRecipe
-    @State private var port: String
+    /// nil while choosing a type.
+    @State private var draft: AppDraft?
     @State private var installing = false
     @State private var failure: String?
-    @State private var showMore = false
-    /// Apps already installed: their folders can't be reused.
-    let taken: Set<String>
+    @State private var showCommands = false
     private let isPreset: Bool
+    /// Folders already used by installed apps.
+    let taken: Set<String>
 
-    init(recipe: AppRecipe, taken: Set<String>) {
-        _recipe = State(initialValue: recipe)
-        _port = State(initialValue: recipe.webPort.map(String.init) ?? "")
+    init(preset: AppDraft?, taken: Set<String>) {
+        _draft = State(initialValue: preset)
+        isPreset = preset != nil
         self.taken = taken
-        isPreset = !recipe.id.isEmpty
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            Text(isPreset ? "Install \(recipe.name)" : "Set up a custom app")
-                .font(Theme.panelTitle)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding([.horizontal, .top], 20)
-            Form {
-                Section {
-                    TextField("Name", text: $recipe.name, prompt: Text("My App"))
-                    TextField("Folder", text: $recipe.id, prompt: Text("my-app"))
-                    TextField("Download URL", text: $recipe.url, prompt: Text("Optional: git repo, .tar.gz / .zip, or a file"))
-                    TextField("Web port", text: $port, prompt: Text("Optional: e.g. 8080"))
-                } footer: {
-                    Text(problem ?? "Downloaded to ~/lab-apps/\(recipe.id.isEmpty ? "<folder>" : recipe.id) on the Pi. Bind the web port to 127.0.0.1 so the app is only reachable through Lab Monitor.")
-                        .foregroundStyle(problem == nil ? Color.secondary : Color.orange)
-                }
-                Section {
-                    CommandEditor(text: $recipe.setup, height: 170)
-                } header: {
-                    Text("Setup commands")
-                } footer: {
-                    Text("Run once with sh in the app's folder, as your user on the Pi. They stop at the first failing command.")
-                }
-                Section {
-                    DisclosureGroup("Update, uninstall, start and stop", isExpanded: $showMore) {
-                        LabeledCommand("Update", text: $recipe.update)
-                        LabeledCommand("Uninstall", text: $recipe.uninstall)
-                        LabeledCommand("Start", text: $recipe.start, note: "Only for apps that aren't containers")
-                        LabeledCommand("Stop", text: $recipe.stop, note: "Only for apps that aren't containers")
+            header
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    if draft == nil {
+                        typePicker
+                    } else {
+                        form
                     }
                 }
-                if let failure {
-                    Section("Install didn't finish") {
-                        ScrollView {
-                            Text(failure).font(Theme.mono).textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .frame(maxHeight: 180)
-                    }
-                }
+                .padding(.horizontal, 24).padding(.bottom, 20)
+                .disabled(installing)
             }
-            .formStyle(.grouped)
-            .disabled(installing)
-
-            HStack {
-                if installing {
-                    ProgressView().controlSize(.small)
-                    Text("Installing… this can take a few minutes").foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).disabled(installing)
-                Button("Install", action: install).keyboardShortcut(.defaultAction)
-                    .buttonStyle(.borderedProminent).disabled(problem != nil || installing)
-            }
-            .padding(16)
+            if draft != nil { footer }
         }
-        .frame(width: 560, height: 700)
-        .onChange(of: recipe.name) { old, new in
-            // The folder follows the name until you edit it yourself.
-            if recipe.id == AppRecipe.slug(old) { recipe.id = AppRecipe.slug(new) }
+        .frame(width: 580, height: 680)
+        .background(Theme.panel)
+    }
+
+    // MARK: Header and footer
+
+    private var header: some View {
+        HStack(alignment: .center, spacing: 10) {
+            if draft != nil && !isPreset {
+                Button { draft = nil; failure = nil } label: {
+                    Image(systemName: "chevron.left").font(.system(size: 13, weight: .semibold))
+                        .frame(width: 28, height: 28).contentShape(Rectangle())
+                }
+                .buttonStyle(WellButtonStyle()).disabled(installing)
+                .help("Choose a different type")
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 22, design: .serif))
+                Text(subtitle).font(Theme.label).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if draft == nil {
+                Button("Cancel") { dismiss() }.buttonStyle(.quietAction).keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding(.horizontal, 24).padding(.top, 22).padding(.bottom, 16)
+    }
+
+    private var title: String {
+        guard let draft else { return "Add an app" }
+        if isPreset { return "Install \(draft.name)" }
+        switch draft.kind {
+        case .container: return "New container"
+        case .git: return "New app from a Git repo"
+        case .other: return "New app"
         }
     }
 
-    /// Why Install is disabled, if it is.
-    private var problem: String? {
-        if recipe.name.trimmingCharacters(in: .whitespaces).isEmpty { return "Give the app a name." }
-        if !AppRecipe.isValidID(recipe.id) { return "The folder name can only use lowercase letters, digits and dashes." }
-        if taken.contains(recipe.id) { return "An app is already installed in ~/lab-apps/\(recipe.id)." }
-        if !port.isEmpty, !(1...65535).contains(Int(port) ?? 0) { return "The web port must be a number from 1 to 65535." }
-        if recipe.url.isEmpty && recipe.setup.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return "Add a download URL, setup commands, or both."
-        }
-        return nil
+    private var subtitle: String {
+        guard let draft else { return "What kind of app is it?" }
+        return draft.summary.isEmpty ? draft.kind.blurb : draft.summary
     }
+
+    private var footer: some View {
+        let problem = draft?.problem(taken: taken)
+        return HStack(spacing: 10) {
+            if installing {
+                ProgressView().controlSize(.small)
+                Text("Installing… this can take a few minutes").font(Theme.label).foregroundStyle(.secondary)
+            } else if let problem {
+                Image(systemName: "info.circle").foregroundStyle(.secondary)
+                Text(problem).font(Theme.label).foregroundStyle(.secondary).lineLimit(2)
+            }
+            Spacer(minLength: 8)
+            Button("Cancel") { dismiss() }.buttonStyle(.quietAction).keyboardShortcut(.cancelAction).disabled(installing)
+            Button("Install", action: install).buttonStyle(.action).keyboardShortcut(.defaultAction)
+                .disabled(problem != nil || installing)
+        }
+        .padding(.horizontal, 24).padding(.vertical, 14)
+        .overlay(alignment: .top) { Rectangle().fill(Theme.hairline).frame(height: 1) }
+    }
+
+    // MARK: Step 1: type
+
+    private var typePicker: some View {
+        VStack(spacing: 10) {
+            ForEach(AppDraft.Kind.allCases) { kind in
+                ChoiceCard(symbol: kind.symbol, title: kind.title, detail: kind.blurb) { draft = AppDraft(kind: kind) }
+            }
+        }
+    }
+
+    // MARK: Step 2: the form
+
+    @ViewBuilder private var form: some View {
+        if let binding = Binding($draft) {
+            let d = binding.wrappedValue
+            HStack(alignment: .top, spacing: 12) {
+                Field(label: "Name") {
+                    InputField(placeholder: "My App", text: binding.name)
+                }
+                Field(label: "Folder on the Pi") {
+                    InputField(placeholder: "my-app", text: binding.id, prefix: "~/lab-apps/", monospaced: true)
+                }
+            }
+            .onChange(of: d.name) { old, new in
+                // The folder follows the name until you change it yourself.
+                if draft?.id == AppRecipe.slug(old) { draft?.id = AppRecipe.slug(new) }
+            }
+
+            switch d.kind {
+            case .container: containerFields(binding)
+            case .git: gitFields(binding)
+            case .other: otherFields(binding)
+            }
+
+            if let failure {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label("Install didn't finish", systemImage: "exclamationmark.triangle.fill")
+                        .font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.critical)
+                    ScrollView {
+                        Text(failure).font(Theme.mono).textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(maxHeight: 160)
+                }
+                .well(padding: 14)
+            }
+        }
+    }
+
+    @ViewBuilder private func containerFields(_ d: Binding<AppDraft>) -> some View {
+        PillPicker(options: [(false, "Image"), (true, "Compose file")], selection: d.useComposeFile)
+        if d.wrappedValue.useComposeFile {
+            Field(label: "Web port on the Pi", hint: "The port your compose file publishes. Bind it to 127.0.0.1 (\"127.0.0.1:8080:80\") so it's only reachable through Lab Monitor.") {
+                InputField(placeholder: "Optional, e.g. 8080", text: d.webPort).frame(width: 200)
+            }
+            Field(label: "compose.yaml") {
+                CodeField(text: d.composeFile, placeholder: "services:\n  app:\n    image: …", height: 260)
+            }
+        } else {
+            Field(label: "Image", hint: "From Docker Hub or another registry.") {
+                InputField(placeholder: "louislam/uptime-kuma:1", text: d.image, monospaced: true)
+            }
+            HStack(alignment: .top, spacing: 12) {
+                Field(label: "Web port on the Pi", hint: "Opened at localhost:<port> through SSH.") {
+                    InputField(placeholder: "Optional, e.g. 3001", text: d.webPort)
+                }
+                Field(label: "Port inside the container", hint: "Leave empty if it's the same.") {
+                    InputField(placeholder: "Same", text: d.containerPort)
+                }
+            }
+            Field(label: "Folders to keep", hint: "One per line: folder on the Pi, then the path inside the container.") {
+                CodeField(text: d.volumes, placeholder: "./data:/app/data", height: 70)
+            }
+            Field(label: "Environment", hint: "One per line.") {
+                CodeField(text: d.environment, placeholder: "TZ=Europe/London", height: 70)
+            }
+        }
+    }
+
+    @ViewBuilder private func gitFields(_ d: Binding<AppDraft>) -> some View {
+        Field(label: "Repository URL", hint: "Cloned into the folder. The repo needs a compose file at its top level for the default commands.") {
+            InputField(placeholder: "https://github.com/owner/repo", text: d.url, monospaced: true)
+        }
+        Field(label: "Web port on the Pi", hint: "The port its compose file publishes, opened at localhost:<port> through SSH.") {
+            InputField(placeholder: "Optional, e.g. 8080", text: d.webPort).frame(width: 200)
+        }
+        commands(d, all: false)
+    }
+
+    @ViewBuilder private func otherFields(_ d: Binding<AppDraft>) -> some View {
+        Field(label: "Download URL", hint: "Optional. A git repo is cloned, a .tar.gz or .zip unpacked, anything else saved as is.") {
+            InputField(placeholder: "https://…", text: d.url, monospaced: true)
+        }
+        Field(label: "Web port on the Pi", hint: "Opened at localhost:<port> through SSH. Bind it to 127.0.0.1 on the Pi.") {
+            InputField(placeholder: "Optional, e.g. 8080", text: d.webPort).frame(width: 200)
+        }
+        Field(label: "Setup commands", hint: "Run once with sh in the app's folder, as your user. They stop at the first failing command.") {
+            CodeField(text: d.setup, placeholder: "./install.sh", height: 120)
+        }
+        commands(d, all: true)
+    }
+
+    /// The management commands, folded away. Git repos come with sensible ones filled in.
+    @ViewBuilder private func commands(_ d: Binding<AppDraft>, all: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Button { withAnimation(.easeOut(duration: 0.15)) { showCommands.toggle() } } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold))
+                        .rotationEffect(.degrees(showCommands ? 90 : 0))
+                    Text(all ? "Update, uninstall, start and stop" : "Commands").font(.system(size: 13, weight: .medium))
+                    Spacer()
+                    if !all && !showCommands { Text("Build and run its compose file").font(.caption).foregroundStyle(.secondary) }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if showCommands {
+                if !all {
+                    Field(label: "Setup") { CodeField(text: d.setup, height: 60) }
+                }
+                Field(label: "Update") { CodeField(text: d.update, height: 60) }
+                Field(label: "Uninstall", hint: "Runs before the folder is removed.") { CodeField(text: d.uninstall, height: 44) }
+                if all {
+                    HStack(alignment: .top, spacing: 12) {
+                        Field(label: "Start") { CodeField(text: d.start, height: 44) }
+                        Field(label: "Stop") { CodeField(text: d.stop, height: 44) }
+                    }
+                }
+            }
+        }
+        .well(padding: 14)
+    }
+
+    // MARK: Install
 
     private func install() {
-        var r = recipe
-        r.name = r.name.trimmingCharacters(in: .whitespaces)
-        r.url = r.url.trimmingCharacters(in: .whitespaces)
-        r.webPort = Int(port)
+        guard let draft else { return }
         installing = true
         failure = nil
         Task {
             do {
-                try await apps.install(r)
+                try await apps.install(draft.recipe(), note: draft.firstRun)
                 dismiss()
             } catch {
                 failure = redactSecrets(error.localizedDescription)
             }
             installing = false
         }
-    }
-}
-
-/// A small monospaced editor for shell commands.
-private struct CommandEditor: View {
-    @Binding var text: String
-    var height: CGFloat = 60
-
-    var body: some View {
-        TextEditor(text: $text)   // scrolls inside a fixed height, so the form stays short
-            .font(Theme.mono)
-            .autocorrectionDisabled()
-            .scrollContentBackground(.hidden)
-            .frame(height: height)
-    }
-}
-
-private struct LabeledCommand: View {
-    let title: String
-    @Binding var text: String
-    var note: String?
-
-    init(_ title: String, text: Binding<String>, note: String? = nil) {
-        self.title = title
-        _text = text
-        self.note = note
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(title)
-                if let note { Text(note).font(.caption).foregroundStyle(.secondary) }
-            }
-            CommandEditor(text: $text).well(padding: 6)
-        }
-        .padding(.vertical, 4)
     }
 }
