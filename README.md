@@ -1,6 +1,6 @@
 # Lab Monitor
 
-A native macOS app (SwiftUI) for watching the Raspberry Pi 5 (`raspberrypi`): every
+A native macOS app (SwiftUI) for watching a Raspberry Pi home lab over SSH: every
 Docker container, host health, the Pi router and the devices on it, the Cloudflare tunnels and the
 services behind them. There's a full "lab console" window plus a menu bar
 companion.
@@ -30,7 +30,7 @@ The visual system lives in `Views/Theme.swift`:
 
 During development, `swift run` also works, but macOS notifications only fire from the `.app`.
 
-You don't need anything on the Pi beyond SSH: the app uses your `Host raspberrypi` entry in `~/.ssh/config`.
+You don't need anything on the Pi beyond SSH: the app uses a `Host raspberrypi` entry in your `~/.ssh/config`. Use a different alias by changing **SSH host** in Settings.
 
 ## How it works
 
@@ -67,11 +67,12 @@ Configuration lives in two places, each describing the machine it's about:
 | Where | What | How to change it |
 |---|---|---|
 | **Settings** in the app (this Mac) | SSH host, poll interval, router container (`pi-router`), ping target, public sites, alert thresholds, device names | Settings window |
-| **`~/.config/lab-monitor/services.toml`** on the Pi | Services: names, health checks, tunnel, auto-updater, and a `[service.minecraft]` section for Minecraft extras | Edit `pi/services.toml`, then deploy it (below) |
+| **`~/.config/lab-monitor/services.toml`** on the Pi (optional) | Services: names, health checks, tunnel, auto-updater, and a `[service.minecraft]` section for Minecraft extras | Copy `pi/services.example.toml`, edit it, then deploy it (below) |
 
 Every Docker Compose project shows up as a generic service even without the file. The file only adds detail. If it has a mistake, the app says so on the Services screen and falls back to auto-discovery.
 
 ```sh
+cp pi/services.example.toml pi/services.toml   # then edit it for your Pi (it's git-ignored)
 ssh raspberrypi 'mkdir -p ~/.config/lab-monitor' && scp pi/services.toml raspberrypi:~/.config/lab-monitor/services.toml
 ```
 
@@ -82,7 +83,7 @@ ssh raspberrypi 'mkdir -p ~/.config/lab-monitor' && scp pi/services.toml raspber
 | Overview | CPU / temperature / memory / disk with sparklines, active alerts, summaries of everything below |
 | Containers | grouped by compose project; CPU history, net/disk IO, health, restarts; start / stop / restart (with confirmation); logs |
 | Pi router | Path (devices → Pi → home router → Internet), LAN throughput chart, WAN latency/loss and Wi‑Fi signal, live NAT flows, DNS lookups, firewall rules, DHCP log |
-| Devices | One card per device on the Pi's network (the PS5 today): status, address, lease, who it's talking to and what it looked up. Rename any device; new ones appear automatically |
+| Devices | One card per device on the Pi's network (a game console, a laptop, anything plugged into the Pi's Ethernet port): status, address, lease, who it's talking to and what it looked up. Rename any device; new ones appear automatically |
 | Cloudflare | each tunnel's edge connections and locations, requests/min, response codes, reconnects, version vs. latest, recent warnings; public endpoint checks through Cloudflare; traffic-spike and 5xx alerts (from the `pi-watchdog` plan) |
 | Services | Minecraft (lazymc awake/sleeping, players, backups), Web app health + auto-updater, local health endpoints |
 | System | CPU/temp/memory charts, per-core load, clocks, fan, throttling, interfaces |

@@ -1,5 +1,6 @@
-# Lab Monitor services, read by the collector on the Pi.
-# Lives at ~/.config/lab-monitor/services.toml   (deploy: see README)
+# Example Lab Monitor services file. Copy it, edit the names, URLs and paths
+# to match your Pi, and deploy it to ~/.config/lab-monitor/services.toml
+# (see README). It's optional: without it, services are auto-discovered.
 #
 # Every Docker Compose project already shows up as a generic service.
 # List a project here only to add a nicer name, health checks, a tunnel,

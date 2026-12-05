@@ -47,12 +47,8 @@ final class AppSettings {
         interval = defaults.object(forKey: "interval") as? Double ?? 5
         routerContainer = defaults.string(forKey: "routerContainer") ?? "pi-router"
         pingTarget = defaults.string(forKey: "pingTarget") ?? "1.1.1.1"
-        // Only hostnames that are websites behind a tunnel. game.example.com is the
-        // Minecraft join address (direct DNS, no HTTPS), so it isn't checked here.
-        publicURLs = defaults.stringArray(forKey: "publicURLs") ?? [
-            "https://example.com",
-            "https://app.example.com",
-        ]
+        // Websites you serve through a tunnel, added in Settings. None by default.
+        publicURLs = defaults.stringArray(forKey: "publicURLs") ?? []
         notificationsEnabled = defaults.object(forKey: "notifications") as? Bool ?? true
         tempWarnC = defaults.object(forKey: "tempWarnC") as? Double ?? 75
         spikeMultiplier = defaults.object(forKey: "spikeMultiplier") as? Double ?? 5
