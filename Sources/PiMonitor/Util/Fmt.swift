@@ -4,6 +4,7 @@ import Foundation
 enum Fmt {
     static func bytes(_ n: Int64?) -> String {
         guard let n else { return "—" }
+        if n == 0 { return "0 B" }   // ByteCountFormatter says "Zero KB"
         return ByteCountFormatter.string(fromByteCount: n, countStyle: .decimal)
     }
     static func bytes(_ n: Int?) -> String { bytes(n.map(Int64.init)) }
@@ -53,6 +54,13 @@ enum Fmt {
         let s = date.timeIntervalSince(now)
         return s <= 0 ? "expired" : "in " + duration(s)
     }
+
+    /// "14:07", for chart-adjacent lists where seconds are noise.
+    static let clock: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        return f
+    }()
 
     static let time: DateFormatter = {
         let f = DateFormatter()

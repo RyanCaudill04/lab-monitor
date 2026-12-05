@@ -7,140 +7,147 @@ struct MenuBarView: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             header
             if let s = monitor.snapshot {
-                gauges(s.host)
+                readouts(s.host)
                 router(s)
-                tunnels(s)
-                containers(s)
-                if !monitor.alerts.isEmpty { alerts }
+                section("Tunnels") {
+                    ForEach(s.tunnels.filter(\.isRunning)) { t in
+                        row(t.level, t.name, t.isConnected
+                            ? String(format: "%.0f req/min", monitor.history.last(Metric.tunnelReq(t.name)) ?? 0)
+                            : "Not connected")
+                    }
+                }
+                section("Containers") {
+                    let groups = Dictionary(grouping: s.containers) { $0.projectName ?? "No project" }
+                    ForEach(groups.keys.sorted(), id: \.self) { k in
+                        let list = groups[k]!
+                        row(list.filter(\.expectedRunning).map(\.level).max() ?? .off, k,
+                            "\(list.filter(\.isRunning).count) of \(list.count)")
+                    }
+                }
+                let problems = monitor.alerts.filter { $0.severity >= .warning }
+                if !problems.isEmpty {
+                    section("Needs attention") {
+                        ForEach(problems.prefix(3)) { a in
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Image(systemName: a.severity.symbol).foregroundStyle(a.severity.color)
+                                    .accessibilityLabel(a.severity.label)
+                                Text(a.title).lineLimit(1)
+                            }
+                            .font(.callout)
+                        }
+                    }
+                }
             } else {
                 Text(connectionText).foregroundStyle(.secondary).padding(.vertical, 20)
             }
             Divider()
             HStack {
-                Button("Open Dashboard") {
+                Button("Open Pi Monitor") {
                     openWindow(id: "main")
                     NSApp.activate(ignoringOtherApps: true)
                 }
                 .buttonStyle(.borderedProminent)
+                .tint(Theme.accent)
                 Button { monitor.refreshNow() } label: { Image(systemName: "arrow.clockwise") }
                     .help("Refresh now")
+                    .accessibilityLabel("Refresh now")
                 Spacer()
                 Button("Quit") { NSApp.terminate(nil) }
             }
         }
-        .padding(14)
-        .frame(width: 360)
+        .padding(16)
+        .frame(width: 340)
     }
 
     private var connectionText: String {
-        if case .failed(let msg) = monitor.connection { return "Can't reach \(settings.sshHost): \(msg)" }
+        if case .failed(let msg) = monitor.connection { return "Can't reach \(settings.sshHost). \(msg)" }
         return "Connecting to \(settings.sshHost)…"
     }
 
     private var header: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(settings.sshHost).font(.headline)
-                HStack(spacing: 6) {
-                    StatusDot(level: monitor.worstLevel)
-                    Text(summary).font(.caption).foregroundStyle(.secondary)
-                }
+        HStack(spacing: 10) {
+            Image(nsImage: NSApp.applicationIconImage ?? NSImage())
+                .resizable().frame(width: 30, height: 30)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(monitor.snapshot?.host.hostname ?? settings.sshHost).font(.headline)
+                Text(summary).font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            SettingsLink { Image(systemName: "gearshape") }.buttonStyle(.borderless)
+            SettingsLink { Image(systemName: "gearshape") }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Settings")
         }
     }
 
     private var summary: String {
         let warn = monitor.alerts.filter { $0.severity >= .warning }.count
         let up = monitor.snapshot.map { "up \(Fmt.duration($0.host.uptimeS))" } ?? ""
-        return warn == 0 ? "All systems normal · \(up)" : "\(warn) issue\(warn == 1 ? "" : "s") · \(up)"
+        return warn == 0 ? "All good, \(up)" : "\(warn) issue\(warn == 1 ? "" : "s"), \(up)"
     }
 
-    private func gauges(_ h: PiHost) -> some View {
-        HStack(spacing: 8) {
-            Gauge(value: (monitor.cpuPercent ?? 0) / 100) { Text("CPU") } currentValueLabel: { Text(Fmt.pct(monitor.cpuPercent)) }
-            Gauge(value: min(h.tempC / 85, 1)) { Text("Temp") } currentValueLabel: { Text(String(format: "%.0f°", h.tempC)) }
-                .tint(h.tempC > 70 ? .orange : .green)
-            Gauge(value: h.memUsedFraction) { Text("Mem") } currentValueLabel: { Text(Fmt.pct(h.memUsedFraction * 100)) }
-            Gauge(value: h.diskUsedFraction) { Text("Disk") } currentValueLabel: { Text(Fmt.pct(h.diskUsedFraction * 100)) }
+    private func readouts(_ h: PiHost) -> some View {
+        HStack(spacing: 14) {
+            mini("CPU", Fmt.pct(monitor.cpuPercent), (monitor.cpuPercent ?? 0) / 100, Theme.series1)
+            mini("Temp", String(format: "%.0f°", h.tempC), min(h.tempC / 85, 1), h.tempC >= settings.tempWarnC ? Theme.warning : Theme.series2)
+            mini("Memory", Fmt.pct(h.memUsedFraction * 100), h.memUsedFraction, Theme.series1)
+            mini("Disk", Fmt.pct(h.diskUsedFraction * 100), h.diskUsedFraction, Theme.series1)
         }
-        .gaugeStyle(.accessoryCircular)
-        .frame(maxWidth: .infinity)
+    }
+
+    private func mini(_ label: String, _ value: String, _ fraction: Double, _ tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label).font(.caption).foregroundStyle(.secondary)
+            Text(value).font(.system(size: 17, weight: .semibold)).monospacedDigit()
+            Meter(fraction: fraction, tint: tint)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func router(_ s: Snapshot) -> some View {
         let lease = s.router?.leases.first
-        return VStack(alignment: .leading, spacing: 6) {
-            Text("Router").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+        return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                Image(systemName: "gamecontroller.fill").foregroundStyle(Color.accentColor)
+                Image(systemName: "gamecontroller.fill").foregroundStyle(Theme.accent)
+                    .frame(width: 30, height: 30)
+                    .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(lease.map { "\($0.displayName) · \($0.isReachable ? "online" : "idle")" } ?? "No LAN devices")
-                        .font(.callout.weight(.semibold))
-                    Text(lease?.ip ?? "").font(.caption.monospaced()).foregroundStyle(.secondary)
+                    Text(lease?.displayName ?? "No LAN devices").font(.callout.weight(.semibold))
+                    Text(lease.map { "\($0.isReachable ? "Online" : "Idle") at \($0.ip)" } ?? "Waiting for DHCP")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
                 VStack(alignment: .trailing, spacing: 1) {
                     Text("↓ \(Fmt.rate(monitor.history.last(Metric.lanDown)))")
                     Text("↑ \(Fmt.rate(monitor.history.last(Metric.lanUp)))").foregroundStyle(.secondary)
                 }
-                .font(.caption.monospaced())
+                .font(.caption).monospacedDigit()
             }
-            HStack {
-                Text("ping \(Fmt.ms(s.wan.internet.avgMs))")
-                Text("· \(Fmt.int(s.router?.conntrackCount)) NAT")
-                Text("· Wi‑Fi \(s.wifi?.signal.map { "\($0)%" } ?? "—")")
-            }
-            .font(.caption).foregroundStyle(.secondary)
-            Sparkline(samples: monitor.history[Metric.lanDown]).frame(height: 28)
+            Sparkline(samples: monitor.history[Metric.lanDown]).frame(height: 26)
+            Text("Internet ping \(Fmt.ms(s.wan.internet.avgMs)), Wi‑Fi signal \(s.wifi?.signal.map { "\($0)%" } ?? "unknown")")
+                .font(.caption).foregroundStyle(.secondary)
         }
         .padding(10)
-        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
+        .background(Theme.inset, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
-    private func tunnels(_ s: Snapshot) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Cloudflare").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            ForEach(s.tunnels.filter(\.isRunning)) { t in
-                HStack {
-                    StatusDot(level: t.level)
-                    Text(t.name).lineLimit(1)
-                    Spacer()
-                    Text(t.isConnected ? String(format: "%.0f req/min", monitor.history.last(Metric.tunnelReq(t.name)) ?? 0) : "down")
-                        .font(.caption.monospaced()).foregroundStyle(.secondary)
-                }
-                .font(.callout)
-            }
+    private func section<C: View>(_ title: String, @ViewBuilder content: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+            content()
         }
     }
 
-    private func containers(_ s: Snapshot) -> some View {
-        let groups = Dictionary(grouping: s.containers) { $0.projectName ?? "Other" }
-        return VStack(alignment: .leading, spacing: 4) {
-            Text("Containers").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            ForEach(groups.keys.sorted(), id: \.self) { k in
-                let list = groups[k]!
-                HStack {
-                    StatusDot(level: list.map(\.level).max() ?? .off)
-                    Text(k)
-                    Spacer()
-                    Text("\(list.filter(\.isRunning).count)/\(list.count)").font(.caption.monospaced()).foregroundStyle(.secondary)
-                }
-                .font(.callout)
-            }
+    private func row(_ level: Level, _ name: String, _ value: String) -> some View {
+        HStack(spacing: 8) {
+            StatusDot(level: level, size: 7)
+            Text(name).lineLimit(1)
+            Spacer()
+            Text(value).font(.caption).monospacedDigit().foregroundStyle(.secondary)
         }
-    }
-
-    private var alerts: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Alerts").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            ForEach(monitor.alerts.filter { $0.severity >= .warning }.prefix(3)) { a in
-                Label(a.title, systemImage: a.severity.symbol).foregroundStyle(a.severity.color).font(.callout).lineLimit(1)
-            }
-        }
+        .font(.callout)
     }
 }

@@ -20,9 +20,10 @@ final class AppSettings {
     init() {
         sshHost = defaults.string(forKey: "sshHost") ?? "raspberrypi"
         interval = defaults.object(forKey: "interval") as? Double ?? 5
+        // Only hostnames that are websites behind a tunnel. game.example.com is the
+        // Minecraft join address (direct DNS, no HTTPS), so it isn't checked here.
         publicURLs = defaults.stringArray(forKey: "publicURLs") ?? [
             "https://example.com",
-            "https://game.example.com",
             "https://app.example.com",
         ]
         notificationsEnabled = defaults.object(forKey: "notifications") as? Bool ?? true

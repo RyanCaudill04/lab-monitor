@@ -8,17 +8,15 @@ struct RouterView: View {
 
     var body: some View {
         if let s = monitor.snapshot, let r = s.router {
-            Page(title: "Router", subtitle: "\(r.container) · \(r.wanIf) → \(r.lanIf) · \(r.lanNet)") {
+            Page(title: "Router", subtitle: "\(r.wanIf) to \(r.lanIf), network \(r.lanNet)") {
                 chips(s, r)
-                Card("Path", subtitle: "LAN device → Pi (NAT) → home Wi‑Fi → Internet") {
-                    PathStrip(snapshot: s, compact: false)
-                }
+                Card("Network") { NetworkMap(snapshot: s) }
                 HStack(alignment: .top, spacing: 14) {
                     throughput(r).frame(maxWidth: .infinity)
-                    wanHealth(s, r).frame(width: 360)
+                    wanHealth(s, r).frame(width: 340)
                 }
                 HStack(alignment: .top, spacing: 14) {
-                    leases(r).frame(width: 360)
+                    leases(r).frame(width: 340)
                     flows(r)
                 }
                 HStack(alignment: .top, spacing: 14) {
@@ -27,7 +25,7 @@ struct RouterView: View {
                         firewall(r)
                         dhcpEvents(r)
                     }
-                    .frame(width: 420)
+                    .frame(width: 400)
                 }
             }
         } else {
@@ -36,97 +34,107 @@ struct RouterView: View {
         }
     }
 
-    // MARK: chips
+    // MARK: status chips
     private func chips(_ s: Snapshot, _ r: Router) -> some View {
         let lan = s.interface(r.lanIf)
         let ctr = s.container(r.container)
+        let natOK = r.rules.count >= 3 && r.ipForward
         return HStack(spacing: 8) {
-            Pill(text: "WAN \(r.wanIf) \(s.wan.internet.lossPct < 50 ? "up" : "down")", level: s.wan.internet.lossPct < 50 ? .ok : .bad)
-            Pill(text: "LAN \(r.lanIf) \(lan?.carrier == true ? speedText(lan?.speedMbps) : "no cable")", level: lan?.carrier == true ? .ok : .warn)
-            Pill(text: "NAT \(r.rules.count >= 3 && r.ipForward ? "on" : "broken")", level: r.rules.count >= 3 && r.ipForward ? .ok : .bad)
-            Pill(text: "DHCP \(r.dnsmasqRunning ? "\(r.leases.count) lease\(r.leases.count == 1 ? "" : "s")" : "stopped")", level: r.dnsmasqRunning ? .ok : .bad)
-            Pill(text: "container \(ctr?.health ?? ctr?.state ?? "?")", level: ctr?.level ?? .off)
+            Pill(text: s.wan.internet.lossPct < 50 ? "Internet reachable" : "Internet down", level: s.wan.internet.lossPct < 50 ? .ok : .bad)
+            Pill(text: lan?.carrier == true ? "Cable connected" : "No cable", level: lan?.carrier == true ? .ok : .warn)
+            Pill(text: natOK ? "NAT on" : "NAT broken", level: natOK ? .ok : .bad)
+            Pill(text: r.dnsmasqRunning ? "DHCP and DNS running" : "DHCP stopped", level: r.dnsmasqRunning ? .ok : .bad)
+            Pill(text: "Container \(ctr?.health ?? ctr?.state ?? "missing")", level: ctr?.level ?? .bad)
         }
-    }
-
-    private func speedText(_ mbps: Int?) -> String {
-        guard let mbps else { return "up" }
-        return mbps >= 1000 ? "\(mbps / 1000) Gb/s" : "\(mbps) Mb/s"
     }
 
     // MARK: throughput
     private func throughput(_ r: Router) -> some View {
         let down = monitor.history[Metric.lanDown], up = monitor.history[Metric.lanUp]
+        let scale = RateScale(peakBytesPerSec: (down + up).map(\.value).max() ?? 0)
         let lan = monitor.snapshot?.interface(r.lanIf)
-        return Card("LAN throughput", subtitle: r.lanIf,
-                    trailing: AnyView(Text("total ↓ \(Fmt.bytes(lan?.txBytes)) · ↑ \(Fmt.bytes(lan?.rxBytes))").font(.caption.monospaced()).foregroundStyle(.secondary))) {
+        return Card("LAN throughput", subtitle: scale.unit) {
             if down.count < 2 {
-                Text("Collecting… rates need two polls.").foregroundStyle(.secondary).frame(height: 200)
+                Text("Collecting. Rates need two readings.").foregroundStyle(.secondary).frame(height: 190)
             } else {
                 Chart {
-                    ForEach(down) { LineMark(x: .value("Time", $0.date), y: .value("Rate", $0.value * 8 / 1e6), series: .value("Dir", "Download")).foregroundStyle(by: .value("Dir", "Download")) }
-                    ForEach(up) { LineMark(x: .value("Time", $0.date), y: .value("Rate", $0.value * 8 / 1e6), series: .value("Dir", "Upload")).foregroundStyle(by: .value("Dir", "Upload")) }
+                    ForEach(down) {
+                        LineMark(x: .value("Time", $0.date), y: .value("Rate", scale.value($0.value)), series: .value("Direction", "Download"))
+                            .foregroundStyle(by: .value("Direction", "Download"))
+                            .benchLine()
+                    }
+                    ForEach(up) {
+                        LineMark(x: .value("Time", $0.date), y: .value("Rate", scale.value($0.value)), series: .value("Direction", "Upload"))
+                            .foregroundStyle(by: .value("Direction", "Upload"))
+                            .benchLine()
+                    }
                 }
-                .chartForegroundStyleScale(["Download": Color.accentColor, "Upload": Color.orange])
-                .chartYAxisLabel("Mb/s")
-                .frame(height: 200)
-                HStack(spacing: 20) {
-                    Stat(label: "Download now", value: Fmt.rate(down.last?.value))
-                    Stat(label: "Upload now", value: Fmt.rate(up.last?.value))
-                    Stat(label: "Peak (1 h)", value: Fmt.rate(down.map(\.value).max()))
-                }
+                .chartForegroundStyleScale(["Download": Theme.series1, "Upload": Theme.series2])
+                .chartLegend(position: .top, alignment: .leading)
+                .benchTimeAxes { String(format: $0 < 10 ? "%.1f" : "%.0f", $0) }
+                .frame(height: 190)
+            }
+            HStack(spacing: 20) {
+                Stat(label: "Download now", value: Fmt.rate(down.last?.value))
+                Stat(label: "Upload now", value: Fmt.rate(up.last?.value))
+                Stat(label: "Downloaded in total", value: Fmt.bytes(lan?.txBytes))
             }
         }
     }
 
     // MARK: WAN health
     private func wanHealth(_ s: Snapshot, _ r: Router) -> some View {
-        Card("WAN health", subtitle: "\(r.wanIf) · \(s.wifi?.ssid ?? "")") {
+        Card("Uplink", subtitle: s.wifi?.ssid) {
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 12) {
                 GridRow {
-                    Stat(label: "Internet (\(s.wan.internet.target))", value: Fmt.ms(s.wan.internet.avgMs),
-                         detail: "\(Fmt.ms(s.wan.internet.minMs))–\(Fmt.ms(s.wan.internet.maxMs))")
-                    Stat(label: "Home router", value: Fmt.ms(s.wan.gateway?.avgMs), detail: s.wan.gatewayIp)
+                    Stat(label: "Internet ping", value: Fmt.ms(s.wan.internet.avgMs),
+                         detail: "\(Fmt.ms(s.wan.internet.minMs)) to \(Fmt.ms(s.wan.internet.maxMs))")
+                    Stat(label: "Home router ping", value: Fmt.ms(s.wan.gateway?.avgMs))
                 }
                 GridRow {
                     Stat(label: "Packet loss", value: "\(Int(s.wan.internet.lossPct))%")
                     Stat(label: "Wi‑Fi signal", value: s.wifi?.signal.map { "\($0)%" } ?? "—",
-                         detail: s.wifi.map { "ch \($0.channel ?? 0) · \($0.rate)" })
+                         detail: s.wifi.map { "Channel \($0.channel ?? 0)" })
                 }
                 GridRow {
-                    Stat(label: "NAT table", value: Fmt.int(r.conntrackCount), detail: "of \(Fmt.int(r.conntrackMax))")
-                    Stat(label: "Uplink now", value: "↓ \(Fmt.rate(monitor.history.last(Metric.wanDown)))",
-                         detail: "↑ \(Fmt.rate(monitor.history.last(Metric.wanUp)))")
+                    Stat(label: "Tracked connections", value: Fmt.int(r.conntrackCount))
+                    Stat(label: "Uplink now", value: Fmt.rate((monitor.history.last(Metric.wanDown) ?? 0) + (monitor.history.last(Metric.wanUp) ?? 0)))
                 }
             }
-            Sparkline(samples: monitor.history[Metric.wanPing], tint: .accentColor).frame(height: 36)
-            Text("Ping to \(s.wan.internet.target), last hour").font(.caption2).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 4) {
+                Sparkline(samples: monitor.history[Metric.wanPing]).frame(height: 34)
+                Text("Ping to \(s.wan.internet.target) over the last hour").font(.caption).foregroundStyle(.secondary)
+            }
         }
     }
 
     // MARK: leases
     private func leases(_ r: Router) -> some View {
-        Card("DHCP leases", subtitle: "\(r.leases.count) of 101") {
+        Card("Devices", subtitle: "\(r.leases.count) on the LAN") {
             if r.leases.isEmpty {
-                Text("No devices yet. Plug something into \(r.lanIf).").foregroundStyle(.secondary)
+                Text("Plug a device into \(r.lanIf) and it will appear here.").foregroundStyle(.secondary)
             }
             ForEach(r.leases) { l in
-                HStack(spacing: 10) {
+                HStack(spacing: 12) {
                     Image(systemName: l.displayName.contains("PS5") ? "gamecontroller.fill" : "desktopcomputer")
-                        .foregroundStyle(Color.accentColor).frame(width: 22)
+                        .font(.title3).foregroundStyle(Theme.accent)
+                        .frame(width: 36, height: 36)
+                        .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
                             Text(l.displayName).font(.body.weight(.semibold))
-                            Badge(text: l.isReachable ? "online" : (l.reachability ?? "unknown").lowercased(),
-                                  color: l.isReachable ? .green : .secondary)
+                            StatusDot(level: l.isReachable ? .ok : .off, size: 7)
+                            Text(l.isReachable ? "Online" : "Idle").font(.caption).foregroundStyle(.secondary)
                         }
-                        Text("\(l.ip) · \(l.mac)").font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+                        Text(l.ip).font(Theme.mono).foregroundStyle(.secondary).textSelection(.enabled)
+                        Text(l.mac).font(Theme.mono).foregroundStyle(.tertiary).textSelection(.enabled)
                     }
                     Spacer()
-                    Text(Fmt.until(l.expiry)).font(.caption).foregroundStyle(.secondary)
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text("Lease renews").font(.caption).foregroundStyle(.secondary)
+                        Text(Fmt.until(l.expiry)).font(.caption.weight(.medium))
+                    }
                 }
-                .padding(8)
-                .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 8))
             }
         }
     }
@@ -136,21 +144,21 @@ struct RouterView: View {
         let list = r.flows.filter {
             flowFilter.isEmpty || $0.destination.contains(flowFilter) || $0.service.localizedCaseInsensitiveContains(flowFilter)
         }
-        return Card("NAT flows", subtitle: "\(r.flows.count) from LAN · \(Fmt.int(r.conntrackCount)) tracked total",
-                    trailing: AnyView(TextField("Filter", text: $flowFilter).textFieldStyle(.roundedBorder).frame(width: 140))) {
+        return Card("Connections", subtitle: "\(r.flows.count) from the LAN",
+                    trailing: AnyView(TextField("Filter", text: $flowFilter).textFieldStyle(.roundedBorder).frame(width: 150))) {
             Table(list) {
-                TableColumn("Proto") { Text($0.proto).font(.caption.monospaced()) }.width(50)
-                TableColumn("Device") { Text($0.src ?? "—").font(.caption.monospaced()) }.width(110)
-                TableColumn("Destination") { Text($0.destination).font(.caption.monospaced()).textSelection(.enabled) }
-                TableColumn("Service") { Text($0.service).font(.caption) }.width(100)
+                TableColumn("Destination") { Text($0.destination).font(Theme.mono).textSelection(.enabled) }
+                TableColumn("Service") { Text($0.service) }.width(110)
                 TableColumn("State") { f in
-                    Text(f.state ?? (f.assured ? "assured" : "—"))
-                        .font(.caption.monospaced())
-                        .foregroundStyle(f.state == "ESTABLISHED" ? .green : .secondary)
-                }.width(100)
-                TableColumn("Via") { Text($0.natIp ?? "—").font(.caption.monospaced()).foregroundStyle(.secondary) }.width(110)
+                    HStack(spacing: 5) {
+                        StatusDot(level: f.state == "ESTABLISHED" ? .ok : .off, size: 6)
+                        Text(f.state.map { $0.replacingOccurrences(of: "_", with: " ").capitalized } ?? f.proto.uppercased())
+                    }
+                }.width(120)
+                TableColumn("Device") { Text($0.src ?? "—").font(Theme.mono).foregroundStyle(.secondary) }.width(120)
             }
-            .frame(minHeight: 220)
+            .alternatingRowBackgrounds(.disabled)
+            .frame(height: CGFloat(min(max(list.count, 1), 8)) * 26 + 34)
         }
     }
 
@@ -159,33 +167,37 @@ struct RouterView: View {
         let top = Dictionary(grouping: r.dnsQueries, by: \.name)
             .map { DomainCount(name: $0.key, count: $0.value.count) }
             .sorted { ($0.count, $1.name) > ($1.count, $0.name) }
-            .prefix(10)
-        return Card("DNS", subtitle: "dnsmasq · last 30 min · \(r.dnsQueries.count) lookups") {
+            .prefix(8)
+        return Card("DNS lookups", subtitle: "last 30 minutes, \(r.dnsQueries.count) total") {
             if r.dnsQueries.isEmpty {
-                Text("No lookups yet. They appear here once a LAN device uses the internet.").foregroundStyle(.secondary)
+                Text("Lookups show up here as soon as a LAN device goes online.").foregroundStyle(.secondary)
             } else {
-                HStack(alignment: .top, spacing: 16) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Top domains").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                        Chart(Array(top)) {
-                            BarMark(x: .value("Lookups", $0.count), y: .value("Domain", $0.name))
-                                .foregroundStyle(Color.accentColor.gradient)
+                HStack(alignment: .top, spacing: 20) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Most looked up").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                        Chart(Array(top)) { d in
+                            BarMark(x: .value("Lookups", d.count), y: .value("Domain", d.name), height: .fixed(12))
+                                .foregroundStyle(Theme.series1)
+                                .cornerRadius(3)
+                                .annotation(position: .trailing, spacing: 4) {
+                                    Text("\(d.count)").font(.caption2).foregroundStyle(.secondary)
+                                }
                         }
+                        .chartXAxis(.hidden)
                         .chartYAxis { AxisMarks { AxisValueLabel().font(.caption2.monospaced()) } }
-                        .frame(height: CGFloat(max(top.count, 1)) * 22 + 20)
+                        .frame(height: CGFloat(max(top.count, 1)) * 24 + 8)
                     }
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Recent").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                        ForEach(r.dnsQueries.suffix(12).reversed()) { q in
-                            HStack(spacing: 6) {
-                                Text(q.date.map { Fmt.time.string(from: $0) } ?? "").foregroundStyle(.secondary)
-                                Text(q.type).foregroundStyle(.secondary).frame(width: 34, alignment: .leading)
-                                Text(q.name).lineLimit(1).truncationMode(.middle)
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("Recent").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                        ForEach(r.dnsQueries.suffix(10).reversed()) { q in
+                            HStack(spacing: 8) {
+                                Text(q.date.map { Fmt.clock.string(from: $0) } ?? "").foregroundStyle(.secondary).monospacedDigit()
+                                Text(q.name).font(Theme.mono).lineLimit(1).truncationMode(.middle)
                             }
-                            .font(.caption.monospaced())
+                            .font(.caption)
                         }
                     }
-                    .frame(width: 330)
+                    .frame(width: 300)
                 }
             }
         }
@@ -193,29 +205,28 @@ struct RouterView: View {
 
     // MARK: firewall + DHCP log
     private func firewall(_ r: Router) -> some View {
-        Card("Firewall rules", subtitle: r.ipForward ? "forwarding on" : "forwarding OFF") {
-            VStack(alignment: .leading, spacing: 4) {
+        Card("Firewall rules", subtitle: r.ipForward ? "Forwarding on" : "Forwarding off") {
+            VStack(alignment: .leading, spacing: 6) {
                 ForEach(r.rules, id: \.self) {
-                    Text($0).font(.caption2.monospaced()).textSelection(.enabled).lineLimit(2)
+                    Text($0).font(.caption2.monospaced()).foregroundStyle(.secondary).textSelection(.enabled).lineLimit(2)
                 }
             }
         }
     }
 
     private func dhcpEvents(_ r: Router) -> some View {
-        Card("DHCP log", subtitle: "last 30 min") {
+        Card("DHCP activity", subtitle: "last 30 minutes") {
             if r.dhcpEvents.isEmpty {
-                Text("No DHCP activity.").foregroundStyle(.secondary)
+                Text("No devices joined or renewed recently.").foregroundStyle(.secondary).font(.callout)
             }
-            ForEach(r.dhcpEvents.suffix(8).reversed()) { e in
-                HStack {
-                    Text(e.date.map { Fmt.time.string(from: $0) } ?? "").foregroundStyle(.secondary)
-                    Text(e.event)
-                    Text(e.ip)
+            ForEach(r.dhcpEvents.suffix(6).reversed()) { e in
+                HStack(spacing: 8) {
+                    Text(e.date.map { Fmt.clock.string(from: $0) } ?? "").foregroundStyle(.secondary).monospacedDigit()
+                    Text(e.event == "DHCPACK" ? "Address given" : e.event.replacingOccurrences(of: "DHCP", with: "").capitalized)
                     Spacer()
-                    Text(e.mac.flatMap { Vendor.guess(mac: $0) } ?? e.mac ?? "").foregroundStyle(.secondary)
+                    Text(e.mac.flatMap { Vendor.guess(mac: $0) } ?? e.ip).foregroundStyle(.secondary)
                 }
-                .font(.caption.monospaced())
+                .font(.caption)
             }
         }
     }
@@ -227,56 +238,10 @@ struct DomainCount: Identifiable {
     var id: String { name }
 }
 
-/// LAN device → Pi → home router → Internet, with live link labels.
-struct PathStrip: View {
-    var snapshot: Snapshot
-    var compact: Bool
-
-    var body: some View {
-        let r = snapshot.router
-        let lease = r?.leases.first
-        let lan = r.flatMap { snapshot.interface($0.lanIf) }
-        let wanAddr = r.flatMap { snapshot.interface($0.wanIf)?.addrs.first } ?? ""
-        HStack(spacing: 0) {
-            node(lease?.displayName ?? "LAN", symbol: "gamecontroller", sub: lease?.ip ?? "no lease",
-                 level: lease?.isReachable == true ? .ok : .warn)
-            link(top: lan?.speedMbps.map { $0 >= 1000 ? "\($0 / 1000) Gb/s" : "\($0) Mb/s" } ?? "—", bottom: r?.lanIf ?? "", ok: lan?.carrier ?? false)
-            node("Pi", symbol: "cpu", sub: compact ? "NAT" : "\(r?.lanIP ?? "")\n\(wanAddr)", level: .ok, highlight: true)
-            link(top: snapshot.wifi.map { "\($0.signal ?? 0)%" } ?? "Wi‑Fi", bottom: r?.wanIf ?? "", ok: true)
-            node("Home router", symbol: "wifi.router", sub: snapshot.wan.gatewayIp ?? "", level: .ok)
-            link(top: Fmt.ms(snapshot.wan.internet.avgMs), bottom: "ping", ok: snapshot.wan.internet.lossPct < 50)
-            node("Internet", symbol: "globe", sub: compact ? "" : snapshot.wan.internet.target,
-                 level: snapshot.wan.internet.lossPct < 50 ? .ok : .bad)
-        }
-    }
-
-    private func node(_ title: String, symbol: String, sub: String, level: Level, highlight: Bool = false) -> some View {
-        VStack(spacing: 4) {
-            Image(systemName: symbol)
-                .font(compact ? .body : .title2)
-                .frame(width: compact ? 36 : 48, height: compact ? 36 : 48)
-                .foregroundStyle(highlight ? .white : Color.accentColor)
-                .background(highlight ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.accentColor.opacity(0.1)),
-                            in: RoundedRectangle(cornerRadius: 10))
-                .overlay(alignment: .topTrailing) { StatusDot(level: level, size: 8).offset(x: 3, y: -3) }
-            Text(title).font(.caption.weight(.semibold)).lineLimit(1)
-            if !sub.isEmpty {
-                Text(sub).font(.caption2.monospaced()).foregroundStyle(.secondary).multilineTextAlignment(.center)
-            }
-        }
-        .frame(minWidth: compact ? 60 : 110)
-    }
-
-    private func link(top: String, bottom: String, ok: Bool) -> some View {
-        VStack(spacing: 3) {
-            if !compact { Text(top).font(.caption2.monospaced()) }
-            Rectangle()
-                .fill(ok ? Color.green : Color.orange)
-                .frame(height: 2)
-                .overlay { if !ok { Rectangle().stroke(style: StrokeStyle(lineWidth: 2, dash: [4])) } }
-            if !compact { Text(bottom).font(.caption2.monospaced()).foregroundStyle(.secondary) }
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.bottom, compact ? 24 : 30)
+extension ChartContent {
+    /// 2 pt lines with round joins, the house style for every line chart.
+    func benchLine() -> some ChartContent {
+        self.lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+            .interpolationMethod(.monotone)
     }
 }

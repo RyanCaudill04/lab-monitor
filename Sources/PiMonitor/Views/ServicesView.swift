@@ -9,7 +9,7 @@ struct ServicesView: View {
         if let s = monitor.snapshot {
             Page(title: "Services") {
                 let issues = monitor.alerts(in: .services)
-                if !issues.isEmpty { Card("Issues") { ForEach(issues) { AlertRow(alert: $0) } } }
+                if !issues.isEmpty { Card("Needs attention") { VStack(alignment: .leading, spacing: 6) { ForEach(issues) { AlertRow(alert: $0) } } } }
                 HStack(alignment: .top, spacing: 14) {
                     if let mc = s.minecraft { minecraft(mc, s) }
                     VStack(spacing: 14) {
@@ -25,7 +25,9 @@ struct ServicesView: View {
         Card("Minecraft", subtitle: mc.version) {
             HStack(spacing: 10) {
                 Image(systemName: mc.serverState == "awake" ? "sun.max.fill" : "moon.zzz.fill")
-                    .font(.title).foregroundStyle(mc.serverState == "awake" ? .orange : .indigo)
+                    .font(.title).foregroundStyle(Theme.accent)
+                    .frame(width: 48, height: 48)
+                    .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(stateTitle(mc)).font(.title3.bold())
                     Text(stateDetail(mc)).font(.callout).foregroundStyle(.secondary)
@@ -84,15 +86,15 @@ struct ServicesView: View {
                     StatusDot(level: h.ok ? .ok : .bad)
                     Text("Router /health")
                     Spacer()
-                    Text("\(h.status.map(String.init) ?? "—") · \(Fmt.ms(h.latencyMs))").font(.caption.monospaced())
+                    Text(h.ok ? Fmt.ms(h.latencyMs) : "Not responding").font(.callout).monospacedDigit().foregroundStyle(.secondary)
                 }
             }
             if let u = s.updater {
                 HStack(alignment: .top) {
                     StatusDot(level: (u.date.map { Date().timeIntervalSince($0) < 900 } ?? false) ? .ok : .warn)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Auto-updater · last activity \(Fmt.ago(u.date))")
-                        Text(u.lastLine.trimmingCharacters(in: .whitespaces)).font(.caption.monospaced()).foregroundStyle(.secondary)
+                        Text("Auto-updater checked \(Fmt.ago(u.date))")
+                        Text(u.lastLine.trimmingCharacters(in: .whitespaces)).font(Theme.mono).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
             }
@@ -101,7 +103,7 @@ struct ServicesView: View {
                     StatusDot(level: t.level)
                     Text("Tunnel \(t.name)")
                     Spacer()
-                    Text("\(t.metrics?.readyConnections ?? 0)/4 · \(Fmt.int(t.metrics?.totalRequests)) req").font(.caption.monospaced())
+                    Text("\(t.metrics?.readyConnections ?? 0) of 4 connections").font(.callout).foregroundStyle(.secondary)
                 }
             }
             HStack(spacing: 8) {
@@ -117,11 +119,11 @@ struct ServicesView: View {
                     StatusDot(level: c.ok ? .ok : .bad)
                     VStack(alignment: .leading) {
                         Text(c.name)
-                        Text(c.url).font(.caption.monospaced()).foregroundStyle(.secondary)
+                        Text(c.url).font(Theme.mono).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Text(c.status.map { "HTTP \($0)" } ?? "no response").font(.caption.monospaced())
-                    Text(Fmt.ms(c.latencyMs)).font(.caption.monospaced()).foregroundStyle(.secondary).frame(width: 56, alignment: .trailing)
+                    Text(c.status.map { "HTTP \($0)" } ?? "No response").font(.callout).foregroundStyle(.secondary)
+                    Text(Fmt.ms(c.latencyMs)).font(.callout).monospacedDigit().foregroundStyle(.secondary).frame(width: 60, alignment: .trailing)
                 }
             }
         }

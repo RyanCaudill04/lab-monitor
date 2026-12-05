@@ -8,7 +8,11 @@ struct PiMonitorApp: App {
     init() {
         let s = AppSettings()
         _settings = State(initialValue: s)
-        _monitor = State(initialValue: Monitor(settings: s))
+        let m = Monitor(settings: s)
+        _monitor = State(initialValue: m)
+        if let dir = SnapshotExporter.requestedDirectory {
+            Task { @MainActor in await SnapshotExporter.run(monitor: m, settings: s, to: dir) }
+        }
     }
 
     var body: some Scene {
@@ -21,6 +25,7 @@ struct PiMonitorApp: App {
                 .task { monitor.start() }
         }
         .defaultSize(width: 1280, height: 860)
+        .windowStyle(.hiddenTitleBar)   // no title bar: traffic lights float over the sidebar
         .commands {
             CommandGroup(after: .toolbar) {
                 Button("Refresh Now") { monitor.refreshNow() }

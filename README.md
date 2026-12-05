@@ -12,7 +12,20 @@ sudo xcodebuild -license accept        # once per Xcode install
 ./scripts/build-app.sh --open          # builds build/PiMonitor.app and launches it
 swift test                             # unit tests
 PIMON_LIVE=1 swift test --filter Live  # run the real collector on the Pi and decode it
+build/PiMonitor.app/Contents/MacOS/PiMonitor --snapshot ~/Desktop/pimon-shots   # PNG of every screen, light + dark
 ```
+
+The snapshot mode renders each screen inside the app with live data, so you can compare design changes before and after without needing Screen Recording permission.
+
+## Design
+
+The visual system lives in `Views/Theme.swift`:
+- **Look:** a quiet "bench instrument" style, with the indigo accent from the app icon on cool grey surfaces.
+- **Status colours** always come with an icon and a word, never colour alone.
+- **Chart series** use a colour-blind-checked order: blue, orange, aqua.
+- **Monospace** is only for machine identifiers (IPs, MACs, image tags, commands).
+- **Fixed chart scales,** so small values look small.
+- **The network map** (`Views/NetworkMap.swift`) is the one animated element: its links move only while traffic is flowing, and stop when Reduce Motion is on.
 
 During development, `swift run` also works, but macOS notifications only fire from the `.app`.
 

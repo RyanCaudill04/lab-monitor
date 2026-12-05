@@ -4,10 +4,18 @@ import Charts
 extension Level {
     var color: Color {
         switch self {
-        case .ok: return .green
-        case .warn: return .orange
-        case .bad: return .red
+        case .ok: return Theme.good
+        case .warn: return Theme.warning
+        case .bad: return Theme.critical
         case .off: return .secondary
+        }
+    }
+    var word: String {
+        switch self {
+        case .ok: return "OK"
+        case .warn: return "Warning"
+        case .bad: return "Problem"
+        case .off: return "Off"
         }
     }
 }
@@ -15,9 +23,9 @@ extension Level {
 extension Alert.Severity {
     var color: Color {
         switch self {
-        case .info: return .blue
-        case .warning: return .orange
-        case .critical: return .red
+        case .info: return Theme.accent
+        case .warning: return Theme.warning
+        case .critical: return Theme.critical
         }
     }
     var symbol: String {
@@ -33,87 +41,203 @@ struct StatusDot: View {
     var level: Level
     var size: CGFloat = 8
     var body: some View {
-        Circle().fill(level.color).frame(width: size, height: size)
-            .accessibilityLabel(Text(String(describing: level)))
+        Circle()
+            .fill(level == .off ? AnyShapeStyle(.quaternary) : AnyShapeStyle(level.color))
+            .frame(width: size, height: size)
+            .accessibilityLabel(Text(level.word))
     }
 }
 
-/// White rounded panel used everywhere (direction A's card).
+/// A panel on the bench. Hierarchy comes from content and spacing, not from
+/// a different card style per section.
 struct Card<Content: View>: View {
     var title: String?
     var subtitle: String?
     var trailing: AnyView?
+    var padding: CGFloat = 16
     @ViewBuilder var content: Content
 
-    init(_ title: String? = nil, subtitle: String? = nil, trailing: AnyView? = nil, @ViewBuilder content: () -> Content) {
+    init(_ title: String? = nil, subtitle: String? = nil, trailing: AnyView? = nil,
+         padding: CGFloat = Theme.pad, @ViewBuilder content: () -> Content) {
         self.title = title
         self.subtitle = subtitle
         self.trailing = trailing
+        self.padding = padding
         self.content = content()
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             if title != nil || trailing != nil {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    if let title { Text(title).font(.headline) }
-                    if let subtitle { Text(subtitle).font(.subheadline).foregroundStyle(.secondary) }
+                    if let title { Text(title).font(Theme.panelTitle) }
+                    if let subtitle { Text(subtitle).font(Theme.label).foregroundStyle(.secondary) }
                     Spacer(minLength: 0)
                     trailing
                 }
             }
             content
         }
-        .padding(16)
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .background(.background, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.separator.opacity(0.6)))
+        .well(padding: padding)
     }
 }
 
-/// Big number + unit + bar + caption, with an optional sparkline.
+extension View {
+    /// The one section style: a soft, borderless well on the canvas.
+    func well(padding: CGFloat = Theme.pad) -> some View {
+        self.padding(padding)
+            .background(Theme.well, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+    }
+}
+
+/// Title, friendly subtitle, and the live-status controls. Shared by every screen.
+struct PageHeader<Accessory: View>: View {
+    @Environment(Monitor.self) private var monitor
+    @Environment(AppSettings.self) private var settings
+    var title: String
+    var subtitle: String?
+    @ViewBuilder var accessory: Accessory
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 14) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(Theme.pageTitle)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle).font(Theme.body).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 12)
+            accessory
+            Text(status).font(Theme.label).foregroundStyle(.secondary).monospacedDigit()
+            Menu {
+                Picker("Check every", selection: Bindable(settings).interval) {
+                    Text("3 seconds").tag(3.0)
+                    Text("5 seconds").tag(5.0)
+                    Text("15 seconds").tag(15.0)
+                    Text("1 minute").tag(60.0)
+                }
+            } label: {
+                Image(systemName: "arrow.clockwise")
+            } primaryAction: {
+                monitor.refreshNow()
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help("Refresh now. Hold for how often Pi Monitor checks.")
+        }
+        .padding(.horizontal, Theme.margin)
+        .padding(.top, 22)
+        .padding(.bottom, 14)
+    }
+
+    private var status: String {
+        switch monitor.connection {
+        case .connecting: return "Connecting…"
+        case .failed: return "Can't reach \(settings.sshHost)"
+        case .connected: return "Updated \(Fmt.ago(monitor.lastUpdated))"
+        }
+    }
+}
+
+extension PageHeader where Accessory == EmptyView {
+    init(title: String, subtitle: String? = nil) {
+        self.init(title: title, subtitle: subtitle) { EmptyView() }
+    }
+}
+
+/// One instrument reading: label, value, a sparkline on a fixed scale, caption.
+struct Readout: View {
+    var label: String
+    var value: String
+    var unit: String = ""
+    var caption: String
+    var samples: [Sample] = []
+    /// Fixed y-range, so 8% CPU looks like 8% and not a full block.
+    var domain: ClosedRange<Double>? = nil
+    var tint: Color = Theme.series1
+    var level: Level? = nil
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text(label).font(Theme.label).foregroundStyle(.secondary)
+                if let level, level > .ok {
+                    Image(systemName: "exclamationmark.triangle.fill").font(.caption2).foregroundStyle(level.color)
+                        .accessibilityLabel(level.word)
+                }
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                Text(value).font(Theme.readout).contentTransition(.numericText())
+                Text(unit).font(Theme.label).foregroundStyle(.secondary)
+            }
+            Sparkline(samples: samples, tint: tint, domain: domain)
+                .frame(height: 26)
+            Text(caption).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Kept for screens that still want a standalone metric card.
 struct MetricCard: View {
     var label: String
     var value: String
     var unit: String = ""
     var fraction: Double?
     var caption: String
-    var tint: Color = .accentColor
+    var tint: Color = Theme.series1
     var samples: [Sample] = []
-
     var body: some View {
-        Card {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(label).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(value).font(.system(size: 28, weight: .bold, design: .rounded)).monospacedDigit()
-                    Text(unit).foregroundStyle(.secondary)
-                }
-                if samples.count > 2 {
-                    Sparkline(samples: samples, tint: tint).frame(height: 28)
-                } else if let fraction {
-                    ProgressView(value: min(max(fraction, 0), 1)).tint(tint)
-                }
-                Text(caption).font(.caption).foregroundStyle(.secondary)
-            }
-        }
+        Card { Readout(label: label, value: value, unit: unit, caption: caption, samples: samples, tint: tint) }
     }
 }
 
 struct Sparkline: View {
     var samples: [Sample]
-    var tint: Color = .accentColor
+    var tint: Color = Theme.series1
+    var domain: ClosedRange<Double>? = nil
+
     var body: some View {
-        Chart(samples) {
-            AreaMark(x: .value("t", $0.date), y: .value("v", $0.value))
-                .foregroundStyle(tint.opacity(0.15))
-            LineMark(x: .value("t", $0.date), y: .value("v", $0.value))
-                .foregroundStyle(tint)
-                .lineStyle(StrokeStyle(lineWidth: 1.5))
+        if samples.count < 2 {
+            // Empty baseline instead of a blank gap while history fills.
+            Rectangle().fill(Theme.grid).frame(height: 1).frame(maxHeight: .infinity, alignment: .bottom)
+        } else {
+            Chart(samples) {
+                AreaMark(x: .value("t", $0.date), yStart: .value("base", domain?.lowerBound ?? 0), yEnd: .value("v", $0.value))
+                    .foregroundStyle(tint.opacity(0.12))
+                LineMark(x: .value("t", $0.date), y: .value("v", $0.value))
+                    .foregroundStyle(tint)
+                    .lineStyle(StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+                    .interpolationMethod(.monotone)
+            }
+            .chartYScale(domain: domain ?? autoDomain)
+            .chartXAxis(.hidden)
+            .chartYAxis(.hidden)
+            .accessibilityHidden(true)
         }
-        .chartXAxis(.hidden)
-        .chartYAxis(.hidden)
-        .accessibilityHidden(true)
+    }
+
+    /// Without a fixed domain, still start at zero and leave headroom.
+    private var autoDomain: ClosedRange<Double> {
+        let m = samples.map(\.value).max() ?? 1
+        return 0...max(m * 1.25, 0.0001)
+    }
+}
+
+/// Thin horizontal meter (disk, memory) with the status colour only when it matters.
+struct Meter: View {
+    var fraction: Double
+    var tint: Color = Theme.series1
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Theme.grid)
+                Capsule().fill(tint).frame(width: max(3, geo.size.width * min(max(fraction, 0), 1)))
+            }
+        }
+        .frame(height: 5)
+        .accessibilityValue(Text("\(Int(fraction * 100)) percent"))
     }
 }
 
@@ -124,26 +248,35 @@ struct Stat: View {
     var detail: String? = nil
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(label).font(.caption).foregroundStyle(.secondary)
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(value).font(.body.weight(.semibold)).monospacedDigit()
-                if let detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
+            Text(label).font(Theme.label).foregroundStyle(.secondary)
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text(value).font(.system(size: 15, weight: .semibold)).monospacedDigit()
+                if let detail { Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
+/// Status chip: icon + word, never colour alone.
 struct Pill: View {
     var text: String
     var level: Level = .ok
     var body: some View {
         HStack(spacing: 5) {
-            StatusDot(level: level, size: 6)
-            Text(text).font(.caption.monospaced())
+            Image(systemName: icon).font(.caption2.weight(.bold)).foregroundStyle(level == .off ? Color.secondary : level.color)
+            Text(text).font(.caption.weight(.medium))
         }
-        .padding(.horizontal, 8).padding(.vertical, 4)
-        .background(.quaternary.opacity(0.5), in: Capsule())
+        .padding(.horizontal, 9).padding(.vertical, 5)
+        .background(Theme.inset, in: Capsule())
+    }
+    private var icon: String {
+        switch level {
+        case .ok: return "checkmark"
+        case .warn: return "exclamationmark"
+        case .bad: return "xmark"
+        case .off: return "minus"
+        }
     }
 }
 
@@ -155,7 +288,7 @@ struct Badge: View {
             .font(.caption2.weight(.semibold))
             .padding(.horizontal, 6).padding(.vertical, 2)
             .foregroundStyle(color)
-            .background(color.opacity(0.12), in: Capsule())
+            .background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
     }
 }
 
@@ -165,8 +298,8 @@ struct FixCommand: View {
     @State private var copied = false
     var body: some View {
         HStack(spacing: 8) {
-            Text(command).font(.caption.monospaced()).textSelection(.enabled)
-                .lineLimit(2)
+            Image(systemName: "terminal").font(.caption).foregroundStyle(.secondary)
+            Text(command).font(Theme.mono).textSelection(.enabled).lineLimit(2)
             Spacer(minLength: 0)
             Button(copied ? "Copied" : "Copy") {
                 NSPasteboard.general.clearContents()
@@ -175,55 +308,73 @@ struct FixCommand: View {
             }
             .controlSize(.small)
         }
-        .padding(8)
-        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 6))
+        .padding(.horizontal, 10).padding(.vertical, 7)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 }
 
+/// Alert row. `compact` is the one-line form used on the Overview and in lists.
 struct AlertRow: View {
     var alert: Alert
+    var compact = false
+    @State private var showFix = false
+
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: alert.severity.symbol).foregroundStyle(alert.severity.color)
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: alert.severity.symbol)
+                .foregroundStyle(alert.severity.color)
+                .accessibilityLabel(alert.severity.label)
             VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text(alert.title).font(.body.weight(.semibold))
-                    Badge(text: alert.category.rawValue)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(alert.title).font(.body.weight(.medium))
+                    Spacer(minLength: 8)
+                    Text(alert.category.rawValue).font(.caption).foregroundStyle(.secondary)
                 }
-                Text(alert.detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                if let fix = alert.fix { FixCommand(command: fix) }
+                if !compact {
+                    Text(alert.detail).font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let fix = alert.fix {
+                        DisclosureGroup(isExpanded: $showFix) {
+                            FixCommand(command: fix).padding(.top, 4)
+                        } label: {
+                            Text("Suggested fix").font(.callout)
+                        }
+                    }
+                }
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, compact ? 2 : 6)
     }
 }
 
-/// Grey placeholder shown before the first snapshot arrives.
+/// Shown before the first snapshot arrives.
 struct Waiting: View {
     var body: some View {
-        ContentUnavailableView("Waiting for the Pi…", systemImage: "antenna.radiowaves.left.and.right",
-                               description: Text("Connecting over SSH."))
+        ContentUnavailableView {
+            Label("Connecting to the Pi", systemImage: "antenna.radiowaves.left.and.right")
+        } description: {
+            Text("The first reading arrives in a few seconds.")
+        }
     }
 }
 
-/// Page scaffolding: title, subtitle, scrolling content.
+/// Page scaffolding: shared header, then scrolling sections on the canvas.
 struct Page<Content: View>: View {
     var title: String
     var subtitle: String?
     @ViewBuilder var content: Content
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Text(title).font(.largeTitle.bold())
-                    if let subtitle { Text(subtitle).foregroundStyle(.secondary) }
+        VStack(spacing: 0) {
+            PageHeader(title: title, subtitle: subtitle)
+            ScrollView {
+                VStack(alignment: .leading, spacing: Theme.gap) {
+                    content
                 }
-                content
+                .padding(.horizontal, Theme.margin)
+                .padding(.bottom, Theme.margin)
+                .frame(maxWidth: 1320, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(24)
-            .frame(maxWidth: 1400, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .background(Color(nsColor: .windowBackgroundColor))
     }
 }

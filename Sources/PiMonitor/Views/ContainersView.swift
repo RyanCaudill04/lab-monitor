@@ -11,8 +11,15 @@ struct ContainersView: View {
     var body: some View {
         if let s = monitor.snapshot {
             let list = s.containers.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) || $0.image.localizedCaseInsensitiveContains(search) }
-            let groups = Dictionary(grouping: list) { $0.projectName ?? "Standalone" }
-            HSplitView {
+            let groups = Dictionary(grouping: list) { $0.projectName ?? "No project" }
+            let running = s.containers.filter(\.isRunning).count
+            VStack(spacing: 0) {
+            PageHeader(title: "Containers", subtitle: "\(running) running, \(s.containers.count - running) stopped") {
+                TextField("Filter", text: $search)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 180)
+            }
+            HStack(alignment: .top, spacing: Theme.gap) {
                 List(selection: $selected) {
                     ForEach(groups.keys.sorted(), id: \.self) { key in
                         Section(key) {
@@ -24,8 +31,14 @@ struct ContainersView: View {
                         }
                     }
                 }
-                .searchable(text: $search, placement: .toolbar, prompt: "Filter containers")
-                .frame(minWidth: 460)
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .well(padding: 6)
+                .frame(width: 460)
+                .onAppear {
+                    // Open on the first container instead of an empty half-window.
+                    if selected == nil { selected = s.containers.sorted { $0.name < $1.name }.first(where: \.isRunning)?.id }
+                }
 
                 Group {
                     if let id = selected, let c = s.containers.first(where: { $0.id == id }) {
@@ -34,7 +47,10 @@ struct ContainersView: View {
                         ContentUnavailableView("Select a container", systemImage: "shippingbox")
                     }
                 }
-                .frame(minWidth: 380, maxWidth: .infinity, maxHeight: .infinity)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .padding(.horizontal, Theme.margin)
+            .padding(.bottom, Theme.margin)
             }
             .confirmationDialog(confirmTitle, isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) {
                 if let p = pending {
@@ -100,26 +116,26 @@ struct ContainerRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(container.name).font(.body.weight(.medium))
-                    if let h = container.health { Badge(text: h, color: h == "healthy" ? .green : .orange) }
-                    if container.tokenInArgs { Badge(text: "token exposed", color: .red) }
+                    if let h = container.health, h != "healthy" { Badge(text: h, color: Theme.warning) }
+                    if container.tokenInArgs { Badge(text: "Token exposed", color: Theme.critical) }
                 }
-                Text(statusLine).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(statusLine).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             }
             Spacer()
             if cpuSamples.count > 2 {
-                Sparkline(samples: cpuSamples).frame(width: 60, height: 18)
+                Sparkline(samples: cpuSamples, domain: 0...max(5, (cpuSamples.map(\.value).max() ?? 0) * 1.2)).frame(width: 64, height: 18)
             }
             Text(container.stats.map { String(format: "%.1f%%", $0.cpuPct) } ?? "—")
-                .font(.caption.monospaced()).frame(width: 48, alignment: .trailing)
+                .font(.callout).monospacedDigit().foregroundStyle(.secondary).frame(width: 52, alignment: .trailing)
         }
         .padding(.vertical, 2)
     }
 
     private var statusLine: String {
         if container.isRunning {
-            return "Up \(Fmt.ago(container.started).replacingOccurrences(of: " ago", with: "")) · \(container.image)"
+            return "Up \(Fmt.ago(container.started).replacingOccurrences(of: " ago", with: "")), \(container.image)"
         }
-        return "\(container.state.capitalized) (\(container.exitCode)) \(Fmt.ago(container.finished)) · \(container.image)"
+        return "\(container.state.capitalized) \(Fmt.ago(container.finished)), \(container.image)"
     }
 }
 
@@ -132,17 +148,17 @@ struct ContainerDetail: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: Theme.gap) {
                 HStack {
                     StatusDot(level: container.level, size: 10)
-                    Text(container.name).font(.title2.bold())
+                    Text(container.name).font(.system(size: 20, weight: .semibold))
                     Spacer()
                     actions
                 }
                 Card {
                     Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 10) {
                         GridRow {
-                            Stat(label: "State", value: container.state, detail: container.health)
+                            Stat(label: "State", value: container.state.capitalized, detail: container.health?.capitalized)
                             Stat(label: "Restarts", value: "\(container.restarts)", detail: "policy: \(container.policy)")
                         }
                         GridRow {
@@ -163,27 +179,28 @@ struct ContainerDetail: View {
                             Stat(label: "Processes", value: Fmt.int(container.stats?.pids))
                         }
                     }
-                    Text(container.image).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+                    Text(container.image).font(Theme.mono).foregroundStyle(.secondary).textSelection(.enabled)
                 }
                 if container.tokenInArgs {
                     Card {
                         Label("This container was started with `--token` on its command line, so the Cloudflare tunnel token is readable with `docker inspect`. It's stopped, so removing it loses nothing.", systemImage: "key.fill")
-                            .foregroundStyle(.red)
+                            .foregroundStyle(Theme.critical)
                         FixCommand(command: "docker rm \(container.name)")
                     }
                 }
-                Card("Recent logs", trailing: AnyView(Button {
+                Card("Latest log lines", trailing: AnyView(Button {
                     Task { await loadLogs() }
                 } label: { Label("Reload", systemImage: "arrow.clockwise") }.controlSize(.small))) {
                     if loadingLogs { ProgressView() }
-                    Text(logs.isEmpty ? "No output." : logs)
-                        .font(.caption.monospaced())
+                    Text(logs.isEmpty ? "This container hasn't logged anything." : logs)
+                        .font(.system(size: 11, design: .monospaced))
+                        .lineSpacing(2)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            .padding(16)
         }
+        .scrollIndicators(.hidden)
         .task(id: container.id) { await loadLogs() }
     }
 

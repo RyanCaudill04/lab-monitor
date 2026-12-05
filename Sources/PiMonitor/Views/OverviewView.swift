@@ -6,155 +6,135 @@ struct OverviewView: View {
 
     var body: some View {
         if let s = monitor.snapshot {
-            Page(title: "Overview", subtitle: "\(s.host.hostname) · updated \(Fmt.ago(monitor.lastUpdated))") {
-                metricRow(s)
-                if !monitor.alerts.isEmpty { alertsCard }
+            let problems = monitor.alerts.filter { $0.severity >= .warning }.count
+            Page(title: "Overview", subtitle: problems == 0
+                 ? "Everything on \(s.host.hostname) looks good"
+                 : "\(problems) thing\(problems == 1 ? "" : "s") on \(s.host.hostname) need\(problems == 1 ? "s" : "") your attention") {
+                readouts(s)
+                Card("Network", trailing: AnyView(Button("Router details") { go(.router) }.buttonStyle(.link))) {
+                    NetworkMap(snapshot: s)
+                }
                 HStack(alignment: .top, spacing: 14) {
-                    VStack(spacing: 14) {
-                        containersCard(s)
-                        servicesCard(s)
-                    }
-                    VStack(spacing: 14) {
-                        routerCard(s)
-                        cloudflareCard(s)
-                    }
+                    attention.frame(maxWidth: .infinity)
+                    stack(s).frame(maxWidth: .infinity)
                 }
             }
         }
     }
 
-    private func metricRow(_ s: Snapshot) -> some View {
+    // MARK: Readouts: one instrument panel, not a row of identical cards
+    private func readouts(_ s: Snapshot) -> some View {
         let h = s.host
-        return LazyVGrid(columns: [GridItem(.adaptive(minimum: 210), spacing: 14)], spacing: 14) {
-            MetricCard(label: "CPU", value: Fmt.pct(monitor.cpuPercent, digits: 1), unit: "of \(h.cpuCount) cores",
-                       caption: String(format: "load %.2f · %d MHz", h.load.first ?? 0, h.cpuMhz),
-                       samples: monitor.history[Metric.cpu])
-            MetricCard(label: "Temperature", value: String(format: "%.1f", h.tempC), unit: "°C",
-                       caption: throttleCaption(h), tint: h.tempC > 70 ? .orange : .green,
-                       samples: monitor.history[Metric.temp])
-            MetricCard(label: "Memory", value: Fmt.bytes(h.memUsed), unit: "of \(Fmt.bytes(h.memTotal))",
-                       fraction: h.memUsedFraction, caption: "\(Fmt.bytes(h.memAvailable)) available",
-                       samples: monitor.history[Metric.mem])
-            MetricCard(label: "NVMe disk", value: Fmt.bytes(h.diskUsed), unit: "of \(Fmt.bytes(h.diskTotal))",
-                       fraction: h.diskUsedFraction, caption: "\(Fmt.bytes(h.diskFree)) free",
-                       tint: h.diskUsedFraction > 0.9 ? .red : .accentColor)
-        }
-    }
-
-    private func throttleCaption(_ h: PiHost) -> String {
-        guard let t = h.throttled else { return "throttle state unknown" }
-        if t == 0 { return "Not throttled" + (h.fanRpm.map { $0 > 0 ? " · fan \($0) rpm" : " · fan idle" } ?? "") }
-        return ThrottleFlags.isActive(t) ? "Throttling now (\(Fmt.hex(t)))" : "Throttled earlier (\(Fmt.hex(t)))"
-    }
-
-    private var alertsCard: some View {
-        Card("Needs attention", subtitle: "\(monitor.alerts.count) active",
-             trailing: AnyView(Button("All alerts") { go(.alerts) }.buttonStyle(.link))) {
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(monitor.alerts.prefix(4)) { AlertRow(alert: $0) }
-            }
-        }
-    }
-
-    private func containersCard(_ s: Snapshot) -> some View {
-        let groups = Dictionary(grouping: s.containers) { $0.projectName ?? "Standalone" }
-        let running = s.containers.filter(\.isRunning).count
-        return Card("Containers", subtitle: "\(running) running · \(s.containers.count - running) stopped",
-                    trailing: AnyView(Button("Open") { go(.containers) }.buttonStyle(.link))) {
-            VStack(spacing: 0) {
-                ForEach(groups.keys.sorted(), id: \.self) { key in
-                    let list = groups[key]!
-                    let worst = list.map(\.level).max() ?? .off
-                    HStack(spacing: 10) {
-                        StatusDot(level: worst)
-                        Text(key).font(.body.weight(.medium))
-                        Text(list.map(\.name).joined(separator: ", "))
-                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        Spacer()
-                        Text("\(list.filter(\.isRunning).count)/\(list.count)").font(.callout.monospaced())
+        let down = monitor.history.last(Metric.lanDown)
+        return Card(padding: 18) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 32, alignment: .topLeading), count: 3), alignment: .leading, spacing: 22) {
+                Readout(label: "CPU", value: Fmt.pct(monitor.cpuPercent, digits: 1), caption: String(format: "Load %.2f", h.load.first ?? 0),
+                        samples: monitor.history[Metric.cpu], domain: 0...100)
+                Readout(label: "Temperature", value: String(format: "%.1f", h.tempC), unit: "°C",
+                        caption: thermalCaption(h), samples: monitor.history[Metric.temp], domain: 30...90,
+                        tint: Theme.series2, level: h.tempC >= monitor.settings.tempWarnC ? .warn : nil)
+                Readout(label: "Memory", value: Fmt.pct(h.memUsedFraction * 100), caption: "\(Fmt.bytes(h.memAvailable)) free",
+                        samples: monitor.history[Metric.mem], domain: 0...100)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Disk").font(Theme.label).foregroundStyle(.secondary)
+                    HStack(alignment: .firstTextBaseline, spacing: 3) {
+                        Text(Fmt.pct(h.diskUsedFraction * 100)).font(Theme.readout)
                     }
-                    .padding(.vertical, 6)
-                    Divider()
+                    Meter(fraction: h.diskUsedFraction, tint: h.diskUsedFraction > 0.9 ? Theme.critical : Theme.series1)
+                        .frame(height: 26, alignment: .bottom)
+                    Text("\(Fmt.bytes(h.diskFree)) free of \(Fmt.bytes(h.diskTotal))").font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
+                Readout(label: "Internet", value: Fmt.ms(s.wan.internet.avgMs).replacingOccurrences(of: " ms", with: ""), unit: "ms",
+                        caption: "Ping to \(s.wan.internet.target)", samples: monitor.history[Metric.wanPing])
+                Readout(label: "PS5 download", value: rateNumber(down), unit: rateUnit(down),
+                        caption: "Upload \(Fmt.rate(monitor.history.last(Metric.lanUp)))", samples: monitor.history[Metric.lanDown])
             }
         }
     }
 
-    private func routerCard(_ s: Snapshot) -> some View {
-        Card("Router", subtitle: s.router.map { "\($0.wanIf) → \($0.lanIf) · NAT" },
-             trailing: AnyView(Button("Open") { go(.router) }.buttonStyle(.link))) {
-            if let r = s.router {
-                VStack(alignment: .leading, spacing: 12) {
-                    PathStrip(snapshot: s, compact: true)
-                    Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 10) {
-                        GridRow {
-                            Stat(label: "Internet ping", value: Fmt.ms(s.wan.internet.avgMs), detail: "\(Int(s.wan.internet.lossPct))% loss")
-                            Stat(label: "PS5 now", value: "↓ \(Fmt.rate(monitor.history.last(Metric.lanDown)))", detail: "↑ \(Fmt.rate(monitor.history.last(Metric.lanUp)))")
-                        }
-                        GridRow {
-                            Stat(label: "NAT connections", value: Fmt.int(r.conntrackCount), detail: "\(r.flows.count) from LAN")
-                            Stat(label: "DHCP leases", value: "\(r.leases.count)", detail: r.leases.map(\.displayName).joined(separator: ", "))
-                        }
-                    }
-                }
-            } else {
-                Text("Router container not found").foregroundStyle(.secondary)
-            }
-        }
+    private func thermalCaption(_ h: PiHost) -> String {
+        guard let t = h.throttled else { return "Throttle state unknown" }
+        if ThrottleFlags.isActive(t) { return "Throttling now" }
+        if let fan = h.fanRpm, fan > 0 { return "Fan \(fan) rpm" }
+        return t == 0 ? "Not throttled" : "Throttled earlier"
     }
 
-    private func cloudflareCard(_ s: Snapshot) -> some View {
-        Card("Cloudflare", subtitle: "\(s.tunnels.filter(\.isConnected).count) tunnels connected",
-             trailing: AnyView(Button("Open") { go(.cloudflare) }.buttonStyle(.link))) {
+    private func rateNumber(_ b: Double?) -> String {
+        String(Fmt.rate(b).split(separator: " ").first ?? "—")
+    }
+    private func rateUnit(_ b: Double?) -> String {
+        Fmt.rate(b).split(separator: " ").dropFirst().joined()
+    }
+
+    // MARK: Attention: problems first, notes folded away
+    private var attention: some View {
+        let problems = monitor.alerts.filter { $0.severity >= .warning }
+        let notes = monitor.alerts.count - problems.count
+        return Card("Attention", trailing: AnyView(Button("All alerts") { go(.alerts) }.buttonStyle(.link))) {
+            if problems.isEmpty {
+                Label("Nothing needs you right now", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(Theme.good)
+            }
             VStack(alignment: .leading, spacing: 8) {
-                ForEach(s.tunnels) { t in
-                    HStack(spacing: 10) {
-                        StatusDot(level: t.level)
-                        Text(t.name).font(.body.weight(.medium))
-                        if let p = t.project { Badge(text: p) }
-                        Spacer()
-                        if t.isRunning {
-                            Text("\(t.metrics?.readyConnections ?? 0)/4 links").font(.caption.monospaced()).foregroundStyle(.secondary)
-                            Text(String(format: "%.0f req/min", monitor.history.last(Metric.tunnelReq(t.name)) ?? 0))
-                                .font(.caption.monospaced())
-                        } else {
-                            Text(t.state).font(.caption).foregroundStyle(.secondary)
-                        }
+                ForEach(problems) { AlertRow(alert: $0, compact: true) }
+            }
+            if notes > 0 {
+                Button("\(notes) note\(notes == 1 ? "" : "s"), such as available updates") { go(.alerts) }
+                    .buttonStyle(.link).font(.callout)
+            }
+        }
+    }
+
+    // MARK: What's running
+    private func stack(_ s: Snapshot) -> some View {
+        Card("Running on the Pi") {
+            VStack(alignment: .leading, spacing: 14) {
+                group("Tunnels", action: { go(.cloudflare) }) {
+                    ForEach(s.tunnels.filter(\.isRunning)) { t in
+                        row(level: t.level, name: t.name,
+                            value: t.isConnected ? String(format: "%.0f req/min", monitor.history.last(Metric.tunnelReq(t.name)) ?? 0) : "Not connected")
                     }
                 }
-                if !monitor.publicChecks.isEmpty {
-                    Divider()
-                    HStack(spacing: 8) {
-                        ForEach(monitor.publicChecks) { p in
-                            Pill(text: URL(string: p.url)?.host ?? p.url, level: p.isUp ? .ok : .bad)
-                        }
+                group("Services", action: { go(.services) }) {
+                    if let mc = s.minecraft {
+                        row(level: mc.online ? .ok : .bad, name: "Minecraft",
+                            value: "\(mc.serverState?.capitalized ?? "Unknown"), \(mc.playersOnline ?? 0) of \(mc.playersMax ?? 0) players")
+                    }
+                    ForEach(s.httpChecks) { c in
+                        row(level: c.ok ? .ok : .bad, name: c.name, value: c.ok ? Fmt.ms(c.latencyMs) : "Not responding")
+                    }
+                }
+                group("Containers", action: { go(.containers) }) {
+                    let groups = Dictionary(grouping: s.containers) { $0.projectName ?? "No project" }
+                    ForEach(groups.keys.sorted(), id: \.self) { key in
+                        let list = groups[key]!
+                        row(level: list.filter(\.expectedRunning).map(\.level).max() ?? .off, name: key,
+                            value: "\(list.filter(\.isRunning).count) of \(list.count) running")
                     }
                 }
             }
         }
     }
 
-    private func servicesCard(_ s: Snapshot) -> some View {
-        Card("Services", trailing: AnyView(Button("Open") { go(.services) }.buttonStyle(.link))) {
-            VStack(alignment: .leading, spacing: 8) {
-                if let mc = s.minecraft {
-                    HStack(spacing: 10) {
-                        StatusDot(level: mc.online ? .ok : .bad)
-                        Text("Minecraft").font(.body.weight(.medium))
-                        Badge(text: mc.serverState ?? "?", color: mc.serverState == "awake" ? .green : .secondary)
-                        Spacer()
-                        Text("\(mc.playersOnline ?? 0)/\(mc.playersMax ?? 0) players").font(.caption.monospaced())
-                    }
-                }
-                ForEach(s.httpChecks) { c in
-                    HStack(spacing: 10) {
-                        StatusDot(level: c.ok ? .ok : .bad)
-                        Text(c.name)
-                        Spacer()
-                        Text("\(c.status.map(String.init) ?? "—") · \(Fmt.ms(c.latencyMs))").font(.caption.monospaced()).foregroundStyle(.secondary)
-                    }
+    private func group<C: View>(_ title: String, action: @escaping () -> Void, @ViewBuilder content: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button(action: action) {
+                HStack(spacing: 4) {
+                    Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                    Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
                 }
             }
+            .buttonStyle(.plain)
+            content()
+        }
+    }
+
+    private func row(level: Level, name: String, value: String) -> some View {
+        HStack(spacing: 10) {
+            StatusDot(level: level)
+            Text(name).lineLimit(1)
+            Spacer(minLength: 8)
+            Text(value).font(.callout).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
         }
     }
 }

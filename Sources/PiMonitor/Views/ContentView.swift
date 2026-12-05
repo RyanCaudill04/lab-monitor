@@ -2,148 +2,212 @@ import SwiftUI
 
 enum NavSection: String, CaseIterable, Identifiable {
     case overview = "Overview"
-    case containers = "Containers"
+    case alerts = "Alerts"
     case router = "Router"
     case cloudflare = "Cloudflare"
     case services = "Services"
+    case containers = "Containers"
     case system = "System"
     case logs = "Logs"
-    case alerts = "Alerts"
 
     var id: String { rawValue }
     var symbol: String {
         switch self {
         case .overview: return "square.grid.2x2"
-        case .containers: return "shippingbox"
+        case .alerts: return "bell"
         case .router: return "wifi.router"
         case .cloudflare: return "cloud"
         case .services: return "gamecontroller"
+        case .containers: return "shippingbox"
         case .system: return "cpu"
         case .logs: return "text.alignleft"
-        case .alerts: return "bell"
         }
     }
 }
 
+/// Window layout: sidebar on the frame, one rounded canvas for content.
 struct ContentView: View {
     @Environment(Monitor.self) private var monitor
-    @State private var selection: NavSection? = .overview
+    @State private var selection: NavSection
 
-    var body: some View {
-        NavigationSplitView {
-            List(selection: $selection) {
-                Section(monitor.snapshot?.host.hostname ?? "raspberrypi") {
-                    ForEach(NavSection.allCases) { s in
-                        Label(s.rawValue, systemImage: s.symbol)
-                            .badge(badge(for: s))
-                            .tag(s)
-                    }
-                }
-            }
-            .navigationSplitViewColumnWidth(min: 190, ideal: 210)
-            .safeAreaInset(edge: .bottom) { SidebarFooter() }
-        } detail: {
-            Group {
-                if monitor.snapshot == nil {
-                    if case .failed(let msg) = monitor.connection {
-                        ContentUnavailableView("Can't reach the Pi", systemImage: "wifi.exclamationmark",
-                                               description: Text(msg))
-                    } else {
-                        Waiting()
-                    }
-                } else {
-                    switch selection ?? .overview {
-                    case .overview: OverviewView(go: { selection = $0 })
-                    case .containers: ContainersView()
-                    case .router: RouterView()
-                    case .cloudflare: CloudflareView()
-                    case .services: ServicesView()
-                    case .system: SystemView()
-                    case .logs: LogsView()
-                    case .alerts: AlertsView()
-                    }
-                }
-            }
-            .toolbar { MainToolbar() }
-        }
+    init(initialSelection: NavSection = .overview) {
+        _selection = State(initialValue: initialSelection)
     }
 
-    private func badge(for s: NavSection) -> Int {
-        switch s {
-        case .alerts: return monitor.alerts.filter { $0.severity >= .warning }.count
-        case .containers: return monitor.alerts(in: .containers).count
-        case .router: return monitor.alerts(in: .router).count
-        case .cloudflare: return monitor.alerts(in: .cloudflare).filter { $0.severity >= .warning }.count
-        case .services: return monitor.alerts(in: .services).count
-        default: return 0
+    var body: some View {
+        HStack(spacing: 0) {
+            Sidebar(selection: $selection)
+            detail
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.hairline))
+                .padding([.top, .bottom, .trailing], 8)
+        }
+        .background(Theme.frame)
+        .ignoresSafeArea()
+        .font(Theme.body)
+        .tint(Theme.accent)
+    }
+
+    @ViewBuilder private var detail: some View {
+        if monitor.snapshot == nil {
+            if case .failed(let msg) = monitor.connection {
+                ContentUnavailableView {
+                    Label("Can't reach the Pi", systemImage: "wifi.exclamationmark")
+                } description: {
+                    Text(msg)
+                } actions: {
+                    Button("Try again") { monitor.refreshNow() }
+                }
+            } else {
+                Waiting()
+            }
+        } else {
+            switch selection {
+            case .overview: OverviewView(go: { selection = $0 })
+            case .alerts: AlertsView()
+            case .router: RouterView()
+            case .cloudflare: CloudflareView()
+            case .services: ServicesView()
+            case .containers: ContainersView()
+            case .system: SystemView()
+            case .logs: LogsView()
+            }
         }
     }
 }
 
-struct SidebarFooter: View {
-    @Environment(Monitor.self) private var monitor
-    var body: some View {
-        if let h = monitor.snapshot?.host {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(h.model.replacingOccurrences(of: " Model B Rev 1.1", with: ""))
-                Text(h.os)
-                Text("Up \(Fmt.duration(h.uptimeS))")
-            }
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(12)
-        }
-    }
-}
-
-struct MainToolbar: ToolbarContent {
+struct Sidebar: View {
     @Environment(Monitor.self) private var monitor
     @Environment(AppSettings.self) private var settings
+    @Binding var selection: NavSection
 
-    var body: some ToolbarContent {
-        ToolbarItem(placement: .status) {
-            HStack(spacing: 6) {
-                StatusDot(level: connectionLevel)
-                Text(settings.sshHost).font(.callout.weight(.medium))
-                Text(statusText).font(.caption).foregroundStyle(.secondary)
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            // App identity under the traffic lights
+            HStack(spacing: 10) {
+                Image(nsImage: NSApp.applicationIconImage ?? NSImage())
+                    .resizable().frame(width: 30, height: 30)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Pi Monitor").font(.system(size: 14, weight: .semibold))
+                    HStack(spacing: 5) {
+                        StatusDot(level: monitor.worstLevel == .off ? .warn : monitor.worstLevel, size: 6)
+                        Text(statusLine).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.top, 46)
+            .padding(.bottom, 18)
+
+            row(.overview)
+            row(.alerts)
+            heading("Network")
+            row(.router)
+            row(.cloudflare)
+            heading("On the Pi")
+            row(.services)
+            row(.containers)
+            row(.system)
+            row(.logs)
+
+            Spacer(minLength: 12)
+
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(monitor.snapshot?.host.model.replacingOccurrences(of: " Model B Rev 1.1", with: "") ?? settings.sshHost)
+                        .font(.system(size: 12, weight: .medium))
+                    Text(monitor.snapshot.map { "Up \(Fmt.duration($0.host.uptimeS))" } ?? "")
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                }
+                Spacer()
+                SettingsLink { Image(systemName: "gearshape") }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                    .help("Settings")
+                    .accessibilityLabel("Settings")
             }
             .padding(.horizontal, 10)
-            .help(helpText)
+            .padding(.bottom, 14)
         }
-        ToolbarItem {
-            Picker("Refresh", selection: Bindable(settings).interval) {
-                Text("3s").tag(3.0)
-                Text("5s").tag(5.0)
-                Text("15s").tag(15.0)
-                Text("1m").tag(60.0)
-            }
-            .pickerStyle(.segmented)
-            .help("How often to poll the Pi")
-        }
-        ToolbarItem {
-            Button { monitor.refreshNow() } label: { Label("Refresh", systemImage: "arrow.clockwise") }
+        .padding(.horizontal, 10)
+        .frame(width: 224)
+    }
+
+    private var statusLine: String {
+        switch monitor.connection {
+        case .connecting: return "Connecting to \(settings.sshHost)"
+        case .failed: return "Can't reach \(settings.sshHost)"
+        case .connected:
+            let n = monitor.alerts.filter { $0.severity >= .warning }.count
+            return n == 0 ? "All good" : "\(n) need\(n == 1 ? "s" : "") attention"
         }
     }
 
-    private var connectionLevel: Level {
-        switch monitor.connection {
-        case .connected: return .ok
-        case .connecting: return .warn
-        case .failed: return .bad
-        }
+    private func heading(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 10)
+            .padding(.top, 16)
+            .padding(.bottom, 4)
     }
-    private var statusText: String {
-        switch monitor.connection {
-        case .connecting: return "connecting…"
-        case .failed: return "unreachable"
-        case .connected:
-            return "updated \(Fmt.ago(monitor.lastUpdated))"
+
+    private func row(_ s: NavSection) -> some View {
+        let (count, level) = badge(for: s)
+        return Button { selection = s } label: {
+            HStack(spacing: 10) {
+                Image(systemName: s.symbol)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(selection == s ? Theme.accent : .secondary)
+                    .frame(width: 20)
+                Text(s.rawValue)
+                Spacer()
+                if count > 0 {
+                    Text("\(count)")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(level == .bad ? .white : .secondary)
+                        .padding(.horizontal, 7).padding(.vertical, 1)
+                        .background(level == .bad ? AnyShapeStyle(Theme.critical) : AnyShapeStyle(Theme.selection), in: Capsule())
+                }
+            }
         }
+        .buttonStyle(SidebarRowStyle(selected: selection == s))
+        .accessibilityAddTraits(selection == s ? .isSelected : [])
     }
-    private var helpText: String {
-        let poll = monitor.lastPollDuration.map { String(format: "%.1f s per poll", $0) } ?? ""
-        let collector = monitor.snapshot.map { "collector \($0.collectorMs) ms" } ?? ""
-        return [poll, collector].filter { !$0.isEmpty }.joined(separator: " · ")
+
+    private func badge(for s: NavSection) -> (Int, Level) {
+        let cat: [Alert.Category]
+        switch s {
+        case .alerts: cat = Alert.Category.allCases
+        case .router: cat = [.router]
+        case .cloudflare: cat = [.cloudflare, .security]
+        case .services: cat = [.services]
+        case .containers: cat = [.containers]
+        default: return (0, .off)
+        }
+        let list = monitor.alerts.filter { cat.contains($0.category) && $0.severity >= .warning }
+        return (list.count, list.contains { $0.severity == .critical } ? .bad : .warn)
+    }
+}
+
+/// The one sidebar row style: roomy, soft hover, quiet selected state.
+struct SidebarRowStyle: ButtonStyle {
+    var selected: Bool
+    @State private var hovering = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 14, weight: selected ? .semibold : .regular))
+            .padding(.horizontal, 10)
+            .frame(height: 34)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(selected || configuration.isPressed ? Theme.selection : hovering ? Theme.hover : .clear)
+            )
+            .contentShape(Rectangle())
+            .onHover { hovering = $0 }
     }
 }

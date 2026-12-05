@@ -19,7 +19,8 @@ struct LogsView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
+            PageHeader(title: "Logs", subtitle: source.map { "Showing \($0.label)" } ?? "Pick a container to read its output")
             HStack(spacing: 12) {
                 Picker("Source", selection: $source) {
                     Text("Choose…").tag(LogSource?.none)
@@ -37,8 +38,8 @@ struct LogsView: View {
                 Button { Task { await load() } } label: { Label("Reload", systemImage: "arrow.clockwise") }
                     .disabled(source == nil)
             }
-            .padding(12)
-            Divider()
+            .padding(.horizontal, Theme.margin)
+            .padding(.bottom, 14)
             ScrollViewReader { proxy in
                 ScrollView([.vertical, .horizontal]) {
                     Text(displayed)
@@ -50,7 +51,9 @@ struct LogsView: View {
                 }
                 .onChange(of: text) { proxy.scrollTo("bottom") }
             }
-            .background(Color(nsColor: .textBackgroundColor))
+            .well(padding: 4)
+            .padding(.horizontal, Theme.margin)
+            .padding(.bottom, Theme.margin)
         }
         .task(id: "\(source?.id ?? "")|\(lines)") { await load() }
         .task(id: follow) {
