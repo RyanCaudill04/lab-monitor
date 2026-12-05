@@ -1,0 +1,41 @@
+#!/bin/sh
+# Builds build/PiMonitor.app from the Swift package (no Xcode project needed).
+#   ./scripts/build-app.sh          # build
+#   ./scripts/build-app.sh --open   # build and launch
+set -eu
+cd "$(dirname "$0")/.."
+
+swift build -c release --product PiMonitor
+BIN="$(swift build -c release --show-bin-path)/PiMonitor"
+
+APP=build/PiMonitor.app
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp "$BIN" "$APP/Contents/MacOS/PiMonitor"
+# The app streams this to the Pi on every poll.
+cp Sources/PiMonitor/Resources/collector.py "$APP/Contents/Resources/collector.py"
+
+cat > "$APP/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>Pi Monitor</string>
+  <key>CFBundleDisplayName</key><string>Pi Monitor</string>
+  <key>CFBundleIdentifier</key><string>dev.example.PiMonitor</string>
+  <key>CFBundleExecutable</key><string>PiMonitor</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
+  <key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>
+PLIST
+
+# Ad-hoc signature so macOS will launch it locally (not for distribution).
+codesign --force --sign - "$APP"
+echo "Built $APP"
+
+if [ "${1:-}" = "--open" ]; then open "$APP"; fi

@@ -1,0 +1,71 @@
+import Foundation
+@testable import PiMonitor
+
+/// A hand-written snapshot in the exact shape collector.py prints.
+/// (Made up values, so no real tokens/IPs end up in the repo.)
+enum SampleSnapshot {
+    static let json = #"""
+    {
+      "schema": 1, "t": 1796487000.0, "collector_ms": 2100, "errors": [],
+      "host": {
+        "hostname": "raspberrypi", "model": "Raspberry Pi 5 Model B Rev 1.1", "os": "Debian GNU/Linux 13 (trixie)",
+        "kernel": "6.18.50+rpt-rpi-2712", "uptime_s": 400000.0, "load": [0.1, 0.05, 0.01],
+        "cpu_jiffies": [[1000, 900], [250, 225], [250, 225], [250, 225], [250, 225]], "cpu_count": 4,
+        "cpu_mhz": 1600, "cpu_max_mhz": 2400, "temp_c": 46.8, "throttled": 0, "fan_rpm": 0,
+        "mem_total": 16000000000, "mem_available": 9600000000, "swap_total": 0, "swap_free": 0,
+        "disk_total": 469000000000, "disk_free": 411000000000, "memory_cgroup": false
+      },
+      "interfaces": [
+        {"name": "eth0", "state": "up", "carrier": true, "speed_mbps": 1000, "mac": "aa:bb:cc:00:00:01",
+         "rx_bytes": 1000, "tx_bytes": 5000, "addrs": ["192.168.50.1/24"]},
+        {"name": "wlan0", "state": "up", "carrier": true, "speed_mbps": null, "mac": "aa:bb:cc:00:00:02",
+         "rx_bytes": 9000, "tx_bytes": 7000, "addrs": ["192.168.1.37/24"]}
+      ],
+      "wifi": {"ssid": "Home", "signal": 59, "rate": "270 Mbit/s", "channel": 149},
+      "wan": {"internet": {"target": "1.1.1.1", "loss_pct": 0.0, "min_ms": 9.5, "avg_ms": 10.0, "max_ms": 12.0},
+              "gateway": {"target": "192.168.1.1", "loss_pct": 0.0, "min_ms": 2.0, "avg_ms": 3.0, "max_ms": 4.0},
+              "gateway_ip": "192.168.1.1", "dev": "wlan0"},
+      "containers": [
+        {"id": "a1", "name": "ps5-router", "image": "ps5-router:local", "state": "running", "health": "healthy",
+         "started_at": 1796480000.0, "finished_at": null, "exit_code": 0, "restarts": 0, "policy": "unless-stopped",
+         "network": "host", "project": "ps5-router", "service": "ps5-router", "ports": [], "ips": [], "token_in_args": false,
+         "stats": {"cpu_pct": 0.0, "mem_used": 0, "mem_limit": 0, "net_rx": 0, "net_tx": 0, "block_read": 0, "block_write": 0, "pids": 2}},
+        {"id": "b2", "name": "old_tunnel", "image": "cloudflare/cloudflared:latest", "state": "exited", "health": null,
+         "started_at": null, "finished_at": 1795000000.0, "exit_code": 0, "restarts": 0, "policy": "no",
+         "network": "bridge", "project": "", "service": "", "ports": [], "ips": [], "token_in_args": true, "stats": null}
+      ],
+      "router": {
+        "container": "ps5-router", "lan_if": "eth0", "wan_if": "wlan0", "lan_addr": "192.168.50.1/24", "lan_net": "192.168.50.0/24",
+        "dnsmasq_running": true, "ip_forward": true,
+        "leases": [{"expires": 1796530000, "mac": "bc:33:29:00:00:01", "ip": "192.168.50.131", "hostname": null, "reachability": "REACHABLE"}],
+        "flows": [{"proto": "tcp", "src": "192.168.50.131", "dst": "1.2.3.4", "sport": 50000, "dport": 443, "state": "ESTABLISHED",
+                   "nat_ip": "192.168.1.37", "assured": true, "ttl": 400000}],
+        "conntrack_count": 44, "conntrack_max": 262144,
+        "rules": ["-A POSTROUTING -s 192.168.50.0/24 -o wlan0 -j MASQUERADE", "-A DOCKER-USER -i wlan0 -o eth0 -j ACCEPT", "-A DOCKER-USER -i eth0 -o wlan0 -j ACCEPT"],
+        "dns_queries": [{"t": 1796486990.0, "type": "A", "name": "example.playstation.net", "client": "192.168.50.131"}],
+        "dhcp_events": [{"t": 1796486000.0, "event": "DHCPACK", "ip": "192.168.50.131", "mac": "bc:33:29:00:00:01"}]
+      },
+      "tunnels": [
+        {"name": "cloudflared", "kind": "container", "project": null, "state": "running", "started_at": 1794875901.0,
+         "token_in_args": false, "registered_last_day": 3, "terminated_last_day": 3, "recent_issues": [], "latest_version": "2026.12.0",
+         "metrics": {"codes": {"200": 1058, "304": 236, "502": 2}, "locations": ["atl11", "atl06"], "version": "2026.11.0",
+                     "concurrent_requests": 0, "ha_connections": 4, "request_errors": 11, "total_requests": 1355,
+                     "process_start": 1794875901.2, "endpoint": "127.0.0.1:20242", "ready": true, "ready_connections": 4, "connector_id": "x"}},
+        {"name": "cloudflared.service", "kind": "systemd", "project": null, "state": "active (running)", "started_at": 1793000000.0,
+         "token_in_args": false, "registered_last_day": 0, "terminated_last_day": 1515, "latest_version": null,
+         "recent_issues": ["2026-12-05T16:24:12Z ERR Register tunnel error from server side error=\"Unauthorized: Invalid tunnel secret\""],
+         "metrics": {"codes": {}, "locations": [], "version": "2026.10.4", "endpoint": "127.0.0.1:20241", "ready": false, "ready_connections": 0}}
+      ],
+      "http_checks": [{"name": "Web app", "url": "http://127.0.0.1:8080/health", "container": "webapp-api-1", "status": 200, "latency_ms": 46.6, "ok": true}],
+      "minecraft": {"port": 25566, "status_port": 25565, "level": "world", "online": true, "latency_ms": 13.1,
+                    "players_online": 0, "players_max": 20, "players": [], "version": "Paper 26.2", "motd": "A Minecraft Server",
+                    "server_state": "sleeping", "backup_count": 12, "backup_total_bytes": 24835462288,
+                    "latest_backup": {"name": "world-20261205-043500.tar.gz", "t": 1796467002.5, "bytes": 2181996471}},
+      "updater": {"container": "webapp-updater-1", "last_activity": 1796486900.0, "last_line": "Image pulled"}
+    }
+    """#
+
+    static func make() throws -> Snapshot {
+        try Snapshot.decode(Data(json.utf8))
+    }
+}

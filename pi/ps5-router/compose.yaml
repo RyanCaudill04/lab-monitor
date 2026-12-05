@@ -1,0 +1,35 @@
+services:
+  ps5-router:
+    build: .
+    image: ps5-router:local
+    container_name: ps5-router
+    restart: unless-stopped
+    # Router has to see the real eth0/wlan0, so it shares the host's network stack.
+    network_mode: host
+    # Only network admin rights -- not a fully privileged container.
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    environment:
+      LAN_IF: eth0
+      WAN_IF: wlan0
+      LAN_ADDR: 192.168.50.1/24
+      LAN_NET: 192.168.50.0/24
+    volumes:
+      # lets the container ask NetworkManager to release eth0
+      - /run/dbus/system_bus_socket:/run/dbus/system_bus_socket
+      - leases:/var/lib/misc
+    stop_grace_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD-SHELL", "pidof dnsmasq && ip -4 addr show eth0 | grep -q 192.168.50.1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  leases:

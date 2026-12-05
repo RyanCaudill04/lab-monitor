@@ -1,0 +1,73 @@
+import Foundation
+
+/// All number/date formatting in one place so every screen reads the same.
+enum Fmt {
+    static func bytes(_ n: Int64?) -> String {
+        guard let n else { return "—" }
+        return ByteCountFormatter.string(fromByteCount: n, countStyle: .decimal)
+    }
+    static func bytes(_ n: Int?) -> String { bytes(n.map(Int64.init)) }
+
+    static func rate(_ bytesPerSec: Double?) -> String {
+        guard let b = bytesPerSec else { return "—" }
+        let bits = b * 8
+        switch bits {
+        case ..<1_000: return String(format: "%.0f b/s", bits)
+        case ..<1_000_000: return String(format: "%.0f kb/s", bits / 1_000)
+        case ..<1_000_000_000: return String(format: "%.1f Mb/s", bits / 1_000_000)
+        default: return String(format: "%.2f Gb/s", bits / 1_000_000_000)
+        }
+    }
+
+    static func pct(_ v: Double?, digits: Int = 0) -> String {
+        guard let v else { return "—" }
+        return String(format: "%.\(digits)f%%", v)
+    }
+    static func temp(_ c: Double) -> String { String(format: "%.1f °C", c) }
+    static func ms(_ v: Double?) -> String { v.map { String(format: $0 < 10 ? "%.1f ms" : "%.0f ms", $0) } ?? "—" }
+    static func hex(_ v: Int) -> String { "0x" + String(v, radix: 16) }
+    static func int(_ v: Int?) -> String { v.map { $0.formatted() } ?? "—" }
+
+    static func duration(_ seconds: Double) -> String {
+        var s = Int(seconds)
+        let w = s / 604_800; s %= 604_800
+        let d = s / 86_400; s %= 86_400
+        let h = s / 3_600; s %= 3_600
+        let m = s / 60
+        if w > 0 { return "\(w)w \(d)d \(h)h" }
+        if d > 0 { return "\(d)d \(h)h" }
+        if h > 0 { return "\(h)h \(m)m" }
+        return "\(m)m"
+    }
+
+    static func ago(_ date: Date?, now: Date = Date()) -> String {
+        guard let date else { return "—" }
+        let s = now.timeIntervalSince(date)
+        if s < 5 { return "just now" }
+        if s < 60 { return "\(Int(s)) s ago" }
+        return duration(s) + " ago"
+    }
+
+    static func until(_ date: Date?, now: Date = Date()) -> String {
+        guard let date else { return "—" }
+        let s = date.timeIntervalSince(now)
+        return s <= 0 ? "expired" : "in " + duration(s)
+    }
+
+    static let time: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm:ss"
+        return f
+    }()
+}
+
+/// Redacts token-shaped strings from text that came off the Pi (container logs).
+func redactSecrets(_ text: String) -> String {
+    let patterns = [#"eyJ[A-Za-z0-9_\-=.]{20,}"#, #"(?i)(token|secret|password|api[_-]?key)(["'=: ]+)\S+"#]
+    var out = text
+    for p in patterns {
+        out = out.replacingOccurrences(of: p, with: p.hasPrefix("(?i)") ? "$1$2<redacted>" : "<redacted>",
+                                       options: .regularExpression)
+    }
+    return out
+}
