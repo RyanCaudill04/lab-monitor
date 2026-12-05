@@ -95,7 +95,7 @@ class Services(unittest.TestCase):
     def test_discovers_unlisted_projects_but_not_the_router(self):
         plans = collector.plan_services([], self.CTRS, router_container="pi-router")
         self.assertEqual([(p["name"], p["source"]) for p in plans],
-                         [("webapp", "discovered"), ("minecraft", "discovered")])
+                         [("minecraft", "discovered"), ("webapp", "discovered")], "alphabetical")
 
     def test_configured_service_replaces_discovered_one(self):
         configured = [{"name": "Web app", "project": "webapp", "updater": "webapp-updater-1",
