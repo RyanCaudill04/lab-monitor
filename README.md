@@ -55,6 +55,11 @@ You don't need anything on the Pi beyond SSH: the app uses your `Host raspberryp
 Alerts that point to a fix show the command with a **Copy** button. The app never runs fixes itself. The only things it changes on the Pi are the container start/stop/restart buttons, and each one asks first.
 
 
+## Icon
+
+- **App icon:** `Assets/AppIcon.svg` ("Stack & Tunnel"). `build-app.sh` renders it to every size with `scripts/render-icon.swift` and packs `AppIcon.icns` with `iconutil`, so editing the SVG and rebuilding is all it takes.
+- **Menu bar:** `Views/MenuBarIcon.swift` draws the same shape as an 18 pt template image, so macOS tints it for light and dark menu bars. It has three states: normal, a dot when there's a warning or critical alert, and dimmed with a slash when the Pi can't be reached.
+
 ## The `pi/ps5-router` folder
 
 The router container the app monitors (dnsmasq + NAT, `eth0` → `wlan0`). Deployed on the Pi at `~/ps5-router`:

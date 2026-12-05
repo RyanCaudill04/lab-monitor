@@ -15,6 +15,10 @@ cp "$BIN" "$APP/Contents/MacOS/PiMonitor"
 # The app streams this to the Pi on every poll.
 cp Sources/PiMonitor/Resources/collector.py "$APP/Contents/Resources/collector.py"
 
+# App icon: Assets/AppIcon.svg -> every size macOS needs -> AppIcon.icns
+swift scripts/render-icon.swift Assets/AppIcon.svg build/AppIcon.iconset
+iconutil -c icns build/AppIcon.iconset -o "$APP/Contents/Resources/AppIcon.icns"
+
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -24,6 +28,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleDisplayName</key><string>Pi Monitor</string>
   <key>CFBundleIdentifier</key><string>dev.example.PiMonitor</string>
   <key>CFBundleExecutable</key><string>PiMonitor</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>1.0</string>
   <key>CFBundleVersion</key><string>1</string>
@@ -36,6 +41,8 @@ PLIST
 
 # Ad-hoc signature so macOS will launch it locally (not for distribution).
 codesign --force --sign - "$APP"
+# Finder/Dock cache icons by path; nudge them to pick up a changed icon.
+touch "$APP"
 echo "Built $APP"
 
 if [ "${1:-}" = "--open" ]; then open "$APP"; fi

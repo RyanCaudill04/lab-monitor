@@ -80,6 +80,17 @@ final class FormatTests: XCTestCase {
     }
 }
 
+@MainActor
+final class MenuBarIconTests: XCTestCase {
+    func testGlyphsAreTemplatesAtMenuBarSize() {
+        for state in [MenuBarIcon.State.normal, .attention, .offline] {
+            let image = MenuBarIcon.image(state)
+            XCTAssertTrue(image.isTemplate, "menu bar glyphs must be templates so macOS can tint them")
+            XCTAssertEqual(image.size, NSSize(width: 18, height: 18))
+        }
+    }
+}
+
 /// 🧩 Exercise tests: skipped until you implement ThrottleFlags.describe.
 final class ThrottleFlagsTests: XCTestCase {
     func testDecodesCurrentAndHistoricFlags() throws {

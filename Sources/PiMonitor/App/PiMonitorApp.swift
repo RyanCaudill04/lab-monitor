@@ -51,14 +51,14 @@ struct MenuBarLabel: View {
     var monitor: Monitor
     var body: some View {
         let temp = monitor.snapshot.map { String(format: "%.0f°", $0.host.tempC) } ?? "–"
-        let symbol: String = switch monitor.worstLevel {
-        case .bad: "exclamationmark.triangle.fill"
-        case .warn: "cpu.fill"
-        default: "cpu"
-        }
         HStack(spacing: 3) {
-            Image(systemName: symbol)
+            Image(nsImage: MenuBarIcon.image(iconState))
             Text(temp)
         }
+    }
+
+    private var iconState: MenuBarIcon.State {
+        if case .failed = monitor.connection { return .offline }
+        return monitor.worstLevel >= .warn ? .attention : .normal
     }
 }
