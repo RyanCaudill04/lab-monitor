@@ -26,6 +26,8 @@ enum Theme {
 
     // MARK: Brand
     static let accent = dynamic(light: 0x5B4BE0, dark: 0x9087F0)
+    /// Fills behind white text (primary buttons): deep enough for 4.5:1 contrast in both modes.
+    static let accentFill = dynamic(light: 0x5B4BE0, dark: 0x6B5CE8)
     static let accentSoft = dynamicAlpha(light: (0x5B4BE0, 0.10), dark: (0x9087F0, 0.16))
 
     // MARK: Status (fixed, never themed)

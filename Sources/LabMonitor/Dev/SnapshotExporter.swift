@@ -33,6 +33,7 @@ enum SnapshotExporter {
                     .environment(terminals)
                     .environment(apps)
                     .environment(PortForwarder())
+                    .environment(MediaUploader(monitor: monitor))
                     .frame(width: size.width, height: size.height)
                 await render(view, size: size, appearance: appearance,
                              to: dir.appendingPathComponent("\(section.rawValue.lowercased())-\(suffix).png"))
@@ -48,6 +49,13 @@ enum SnapshotExporter {
                                                         (AppDraft(kind: .git), "install-git"), (custom, "install-other")] {
                 let sheet = InstallSheet(preset: preset, taken: []).environment(apps)
                 await render(sheet, size: NSSize(width: 580, height: 680), appearance: appearance,
+                             to: dir.appendingPathComponent("\(name)-\(suffix).png"))
+            }
+            let samples = [URL(fileURLWithPath: NSHomeDirectory() + "/Movies"), URL(fileURLWithPath: "/System/Library/Fonts/Helvetica.ttc")]
+            for (dropped, port, name): ([URL], Int?, String) in [(samples, 9091, "media-files"), ([URL(fileURLWithPath: "/tmp/example.torrent")], nil, "media-torrent")] {
+                let sheet = AddMediaSheet(dropped: dropped, transmissionPort: port) {}
+                    .environment(apps).environment(MediaUploader(monitor: monitor))
+                await render(sheet, size: NSSize(width: 560, height: 600), appearance: appearance,
                              to: dir.appendingPathComponent("\(name)-\(suffix).png"))
             }
         }

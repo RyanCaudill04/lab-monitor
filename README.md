@@ -86,7 +86,7 @@ ssh raspberrypi 'mkdir -p ~/.config/lab-monitor' && scp pi/services.toml raspber
 | Pi router | Path (devices → Pi → home router → Internet), LAN throughput chart, WAN latency/loss and Wi‑Fi signal, live NAT flows, DNS lookups, firewall rules, DHCP log |
 | Devices | One card per device on the Pi's network (a game console, a laptop, anything plugged into the Pi's Ethernet port): status, address, lease, who it's talking to and what it looked up. Rename any device; new ones appear automatically |
 | Cloudflare | each tunnel's edge connections and locations, requests/min, response codes, reconnects, version vs. latest, recent warnings; public endpoint checks through Cloudflare; traffic-spike and 5xx alerts (from the `pi-watchdog` plan) |
-| Apps | Every app as a tile; click one to open its web interface. Install a preset (Vaultwarden, Jellyfin) or any app from a download URL and setup commands, then update, start / stop or uninstall it. Minecraft (lazymc awake/sleeping, players, backups), health checks and auto-updaters |
+| Apps | Every app as a tile; click one to open its web interface. Install a preset (Vaultwarden, Jellyfin, Transmission) or any app from a download URL and setup commands, then update, start / stop or uninstall it. Minecraft (lazymc awake/sleeping, players, backups), health checks and auto-updaters |
 | System | CPU/temp/memory charts, per-core load, clocks, fan, throttling, interfaces |
 | Usage | Containers ranked by CPU (share of the whole Pi), memory, disk or network, plus the top five over the last hour. Containers can also be sorted by these on the Containers screen |
 | Logs | any container, or the `cloudflared` systemd journal, with filter + follow |
@@ -110,6 +110,13 @@ Presets are container forms filled in (see `Model/AppRecipe.swift`), so you can 
 3. runs `.lab/setup.sh` with `sh` in that folder, as your user. It stops at the first failing command, and the form shows the output.
 
 Commands run on your Pi exactly as written, so only use URLs and commands you trust. To change one later, edit its file in `.lab/` on the Pi. An app's containers are the ones whose Compose file lives in its folder; apps that aren't containers use their start and stop commands, and their status comes from their web port. Uninstall runs the uninstall command, then removes `.lab` (keeping the data for a reinstall) or the whole folder.
+
+**Adding media.** Jellyfin's tile (and Transmission's) has **Add Media…**, and takes files dropped onto it. Pick Movies, Shows or Music, then:
+
+- **Files**: dropped files and folders stream over SSH as a `tar` archive, with a progress bar from the bytes sent. On the Pi they unpack into a hidden staging folder under `~/media` (Jellyfin skips hidden folders), then are hard-linked into `~/media/<library>` without replacing anything already there. Stopping an upload, or a dropped connection, leaves nothing behind.
+- **Torrent**: paste a magnet link or drop a `.torrent` file. Lab Monitor calls the Transmission preset's API on the Pi (over SSH, on its loopback port), which downloads into `~/lab-apps/transmission/downloads/incomplete` and moves the finished files into the library. Transmission's peer port isn't published, so it only makes outgoing connections.
+
+Add each library in Jellyfin once (Dashboard → Libraries), pointing at `/media/Movies`, `/media/Shows` or `/media/Music`.
 
 **Opening.** Publish web ports on the Pi's `127.0.0.1` only (the presets do), so nothing on your network can reach them. Clicking an app runs `ssh -N -L 127.0.0.1:<port>:127.0.0.1:<port>` (its own connection, so the app can close it) and opens `http://localhost:<port>`. Browsers treat `localhost` as a secure origin, which Vaultwarden needs. Tunnels close when Lab Monitor quits.
 

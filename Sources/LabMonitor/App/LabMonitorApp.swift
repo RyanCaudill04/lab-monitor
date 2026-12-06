@@ -8,6 +8,7 @@ struct LabMonitorApp: App {
     @State private var terminals = TerminalStore()
     @State private var apps: AppManager
     @State private var forwarder = PortForwarder()
+    @State private var uploader: MediaUploader
 
     init() {
         let s = AppSettings()
@@ -15,6 +16,7 @@ struct LabMonitorApp: App {
         let m = Monitor(settings: s)
         _monitor = State(initialValue: m)
         _apps = State(initialValue: AppManager(monitor: m))
+        _uploader = State(initialValue: MediaUploader(monitor: m))
         if let dir = SnapshotExporter.requestedDirectory {
             Task { @MainActor in await SnapshotExporter.run(monitor: m, settings: s, terminals: TerminalStore(), apps: AppManager(monitor: m), to: dir) }
         }
@@ -29,6 +31,7 @@ struct LabMonitorApp: App {
                 .environment(terminals)
                 .environment(apps)
                 .environment(forwarder)
+                .environment(uploader)
                 .frame(minWidth: 980, minHeight: 640)
                 .task { monitor.start() }
         }

@@ -41,6 +41,11 @@ struct SSHClient {
         ["-o", "BatchMode=yes"] + Self.connectionSharing
     }
 
+    /// Arguments for running `command` with your own pipes (e.g. streaming an upload).
+    func arguments(for command: String) -> [String] {
+        baseArguments + [host, command]
+    }
+
     /// For an interactive terminal: prompts (host keys, passphrases) are allowed,
     /// and a terminal is always allocated.
     static func interactiveArguments(host: String) -> [String] {

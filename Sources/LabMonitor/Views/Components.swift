@@ -543,7 +543,7 @@ struct ActionButtonStyle: ButtonStyle {
             .font(.system(size: 13, weight: .semibold))
             .padding(.horizontal, 16).padding(.vertical, 7)
             .foregroundStyle(prominent ? Color.white : Color.primary)
-            .background(prominent ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.well), in: Capsule())
+            .background(prominent ? AnyShapeStyle(Theme.accentFill) : AnyShapeStyle(Theme.well), in: Capsule())
             .overlay(Capsule().strokeBorder(prominent ? .clear : Theme.hairline))
             .opacity(!enabled ? 0.45 : configuration.isPressed ? 0.8 : 1)
             .contentShape(Capsule())

@@ -240,6 +240,60 @@ final class AppRecipeTests: XCTestCase {
     }
 }
 
+final class MediaTransferTests: XCTestCase {
+    func testUploadStagesThenLinksWithoutOverwriting() {
+        let cmd = MediaTransfer.uploadCommand(.shows)
+        XCTAssertTrue(cmd.contains(#"dest="$HOME/media/Shows""#))
+        XCTAssertTrue(cmd.contains("mktemp -d \"$HOME/media/.upload-"), "stages in a hidden folder Jellyfin skips")
+        XCTAssertTrue(cmd.contains("trap 'rm -rf \"$stage\"'"), "a cancelled upload leaves nothing behind")
+        XCTAssertTrue(cmd.contains("--update=none"), "existing files are never replaced")
+        XCTAssertTrue(cmd.contains(#"chmod --reference="$dest" "$stage""#), "the library folder keeps its permissions")
+    }
+
+    func testTarKeepsEachItemsOwnName() {
+        let args = MediaTransfer.tarArguments([URL(fileURLWithPath: "/Users/me/Movies/Arrival (2016)"), URL(fileURLWithPath: "/tmp/a.mkv")])
+        XCTAssertEqual(Array(args.suffix(6)), ["-C", "/Users/me/Movies", "Arrival (2016)", "-C", "/tmp", "a.mkv"])
+        XCTAssertTrue(args.contains("--no-mac-metadata"))
+    }
+
+    func testTotalSizeCountsFilesInFolders() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir.appendingPathComponent("Season 01"), withIntermediateDirectories: true)
+        try Data(count: 1000).write(to: dir.appendingPathComponent("Season 01/e1.mkv"))
+        try Data(count: 500).write(to: dir.appendingPathComponent("poster.jpg"))
+        defer { try? FileManager.default.removeItem(at: dir) }
+        XCTAssertEqual(MediaTransfer.totalSize([dir]), 1500)
+        XCTAssertEqual(MediaTransfer.totalSize([dir.appendingPathComponent("poster.jpg")]), 500)
+    }
+
+    func testTorrentRequestTargetsTheLibrary() throws {
+        let magnet = try JSONSerialization.jsonObject(with: MediaTransfer.torrentRequest(.magnet("magnet:?xt=urn:btih:abc"), library: .movies)) as! [String: Any]
+        let args = magnet["arguments"] as! [String: String]
+        XCTAssertEqual(magnet["method"] as? String, "torrent-add")
+        XCTAssertEqual(args["download-dir"], "/media/Movies")
+        XCTAssertEqual(args["filename"], "magnet:?xt=urn:btih:abc")
+        let file = try JSONSerialization.jsonObject(with: MediaTransfer.torrentRequest(.file(Data([1, 2, 3])), library: .music)) as! [String: Any]
+        XCTAssertEqual((file["arguments"] as! [String: String])["metainfo"], "AQID")
+    }
+
+    func testTorrentAnswers() {
+        let added = Data(#"{"result":"success","arguments":{"torrent-added":{"name":"Big Buck Bunny","id":1}}}"#.utf8)
+        XCTAssertEqual(try MediaTransfer.torrentResult(added).get(), "Big Buck Bunny")
+        let dup = Data(#"{"result":"success","arguments":{"torrent-duplicate":{"name":"Big Buck Bunny"}}}"#.utf8)
+        XCTAssertThrowsError(try MediaTransfer.torrentResult(dup).get())
+        XCTAssertThrowsError(try MediaTransfer.torrentResult(Data(#"{"result":"invalid or corrupt torrent file"}"#.utf8)).get())
+        XCTAssertTrue(MediaTransfer.isMagnet(" Magnet:?xt=urn:btih:abc"))
+        XCTAssertFalse(MediaTransfer.isMagnet("https://example.com/a.torrent"))
+    }
+
+    func testTorrentCommandOnlyTalksToLoopback() {
+        let cmd = MediaTransfer.torrentCommand(rpcPort: 9091)
+        XCTAssertTrue(cmd.contains("url=http://127.0.0.1:9091/transmission/rpc"))
+        XCTAssertTrue(cmd.contains("--data-binary @-"), "the torrent comes on stdin, not the command line")
+        XCTAssertTrue(cmd.contains(#""incomplete-dir":"/downloads/incomplete""#))
+    }
+}
+
 final class PortForwardingTests: XCTestCase {
     func testTunnelIsLoopbackOnBothEnds() {
         let args = SSHClient.forwardArguments(host: "raspberrypi", localPort: 18222, remotePort: 8222)

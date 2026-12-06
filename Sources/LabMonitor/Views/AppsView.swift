@@ -1,11 +1,13 @@
 import SwiftUI
 
 /// Your apps as tiles. Clicking one opens it in your browser through an SSH tunnel.
-/// Below them, presets and a custom app you can install on the Pi.
+/// Below them, presets and a custom app you can install on the Pi. Media apps (Jellyfin,
+/// Transmission) also take dropped files and torrents, through Add Media.
 struct AppsView: View {
     @Environment(Monitor.self) private var monitor
     @Environment(AppManager.self) private var apps
     @State private var request: InstallRequest?
+    @State private var media: MediaRequest?
 
     private let columns = [GridItem(.adaptive(minimum: 250), spacing: 14)]
 
@@ -23,7 +25,10 @@ struct AppsView: View {
                     }
                 }
                 LazyVGrid(columns: columns, alignment: .leading, spacing: 14) {
-                    ForEach(s.services) { AppTile(service: $0, snapshot: s) }
+                    ForEach(s.services) { service in
+                        AppTile(service: service, snapshot: s,
+                                addMedia: MediaRequest.apps.contains(service.appId ?? "") ? { media = MediaRequest(items: $0) } : nil)
+                    }
                 }
                 Text("Add apps").font(Theme.panelTitle).padding(.top, 6)
                 LazyVGrid(columns: columns, alignment: .leading, spacing: 14) {
@@ -32,6 +37,13 @@ struct AppsView: View {
                 }
             }
             .sheet(item: $request) { InstallSheet(preset: $0.preset, taken: installed) }
+            .sheet(item: $media) { m in
+                AddMediaSheet(dropped: m.items,
+                              transmissionPort: s.services.first { $0.appId == "transmission" }?.webPort) {
+                    // Let this sheet close before the install sheet opens.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { request = InstallRequest(preset: AppPresets.transmission) }
+                }
+            }
             .alert(apps.notice?.title ?? "", isPresented: Binding(
                 get: { apps.notice != nil }, set: { if !$0 { apps.notice = nil } })) {
                 Button("OK") {}
@@ -52,7 +64,10 @@ private struct AppTile: View {
     @Environment(PortForwarder.self) private var forwarder
     var service: Service
     var snapshot: Snapshot
+    /// Set for media apps: opens Add Media, with any files dropped on the tile.
+    var addMedia: (([URL]) -> Void)?
     @State private var removing = false
+    @State private var dropTargeted = false
     @State private var openError: String?
 
     /// Containers decide, or for an app without any, whether its web interface answers.
@@ -96,6 +111,20 @@ private struct AppTile: View {
             }
             .padding(12)
         }
+        .overlay {
+            if dropTargeted {
+                RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
+                    .strokeBorder(Theme.accent, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+                    .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+                    .overlay(Label("Add to the Pi", systemImage: "arrow.down.doc").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.accent))
+                    .allowsHitTesting(false)
+            }
+        }
+        .dropDestination(for: URL.self) { urls, _ in
+            guard let addMedia, !urls.isEmpty else { return false }
+            addMedia(urls)
+            return true
+        } isTargeted: { dropTargeted = addMedia != nil && $0 }
         .confirmationDialog("Uninstall \(service.name)?", isPresented: $removing) {
             Button("Uninstall, keep its data") { Task { await apps.uninstall(service, deleteData: false) } }
             Button("Uninstall and delete its data", role: .destructive) { Task { await apps.uninstall(service, deleteData: true) } }
@@ -110,6 +139,7 @@ private struct AppTile: View {
     private var menu: some View {
         Menu {
             if service.webPort != nil { Button("Open in Browser", action: open) }
+            if let addMedia { Button("Add Media…") { addMedia([]) } }
             if canStartStop {
                 Button(running ? "Stop" : "Start") { Task { await apps.setRunning(service, !running) } }
             }
@@ -145,6 +175,14 @@ private struct AppTile: View {
             catch { openError = error.localizedDescription }
         }
     }
+}
+
+/// Opening Add Media, with whatever was dropped on a media app's tile.
+private struct MediaRequest: Identifiable {
+    /// Apps whose tiles open Add Media.
+    static let apps: Set<String> = ["jellyfin", "transmission"]
+    let id = UUID()
+    let items: [URL]
 }
 
 /// Opening the install sheet, for a preset or (with none) a custom app.

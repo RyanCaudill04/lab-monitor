@@ -206,7 +206,7 @@ private extension String {
 
 /// Ready-made apps. Installing one opens its form, filled in and editable.
 enum AppPresets {
-    static let all: [AppDraft] = [vaultwarden, jellyfin]
+    static let all: [AppDraft] = [vaultwarden, jellyfin, transmission]
 
     static let vaultwarden: AppDraft = {
         var d = AppDraft(kind: .container)
@@ -235,6 +235,23 @@ enum AppPresets {
         d.volumes = "./config:/config\n./cache:/cache\n${HOME}/media:/media:ro"
         d.memory = "about 200 MB, more while transcoding"
         d.firstRun = "Put your media in ~/media on the Pi, then add it as a library (it appears as /media inside Jellyfin)."
+        return d
+    }()
+
+    /// Torrents added from Add Media download here, then land in ~/media for Jellyfin.
+    /// Its peer port isn't published, so it only makes outgoing connections.
+    static let transmission: AppDraft = {
+        var d = AppDraft(kind: .container)
+        d.id = "transmission"
+        d.name = "Transmission"
+        d.summary = "Torrent client. Add torrents from Jellyfin's Add Media; finished downloads land in your library."
+        d.symbol = "arrow.down.circle.fill"
+        d.image = "lscr.io/linuxserver/transmission:latest"
+        d.webPort = "9091"
+        d.volumes = "./config:/config\n./downloads:/downloads\n${HOME}/media:/media"
+        d.environment = "PUID=1000\nPGID=1000\nTZ=\(TimeZone.current.identifier)"
+        d.memory = "about 30 MB"
+        d.firstRun = "Add a torrent from Jellyfin's Add Media (or drop a .torrent file on Jellyfin). Downloads in progress stay in ~/lab-apps/transmission/downloads and move into ~/media when they finish. PUID and PGID 1000 are the Pi's first user; change them in compose.yaml if yours differ."
         return d
     }()
 }
