@@ -42,6 +42,8 @@ enum SnapshotExporter {
                 .background(Theme.panel)   // the real menu bar panel draws its own material here
             await render(menu, size: NSSize(width: 360, height: 640), appearance: appearance,
                          to: dir.appendingPathComponent("menubar-\(suffix).png"), fitHeight: true)
+            await render(AlertSettings().environment(settings), size: NSSize(width: 520, height: 600), appearance: appearance,
+                         to: dir.appendingPathComponent("settings-alerts-\(suffix).png"))
             var custom = AppDraft(kind: .other)
             custom.name = "Uptime Kuma"
             custom.id = "uptime-kuma"

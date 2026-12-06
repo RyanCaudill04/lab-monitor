@@ -78,7 +78,7 @@ struct MenuBarView: View {
     private func readouts(_ h: PiHost) -> some View {
         HStack(spacing: 14) {
             mini("CPU", Fmt.pct(monitor.cpuPercent), (monitor.cpuPercent ?? 0) / 100, Theme.series1)
-            mini("Temp", String(format: "%.0f°", h.tempC), min(h.tempC / 85, 1), h.tempC >= settings.tempWarnC ? Theme.warning : Theme.series2)
+            mini("Temp", String(format: "%.0f°", h.tempC), min(h.tempC / 85, 1), h.tempC >= settings.alerts.value(.temperature) ? Theme.warning : Theme.series2)
             mini("Memory", Fmt.pct(h.memUsedFraction * 100), h.memUsedFraction, Theme.series1)
             mini("Disk", Fmt.pct(h.diskUsedFraction * 100), h.diskUsedFraction, Theme.series1)
         }

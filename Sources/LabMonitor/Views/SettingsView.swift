@@ -1,6 +1,15 @@
 import SwiftUI
 
 struct SettingsView: View {
+    var body: some View {
+        TabView {
+            GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }
+            AlertSettings().tabItem { Label("Alerts", systemImage: "bell.badge") }
+        }
+    }
+}
+
+private struct GeneralSettings: View {
     @Environment(Monitor.self) private var monitor
     @Environment(AppSettings.self) private var settings
     @State private var urlsText = ""
@@ -42,11 +51,6 @@ struct SettingsView: View {
                 Text("One URL per line, checked from this Mac through Cloudflare every minute.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Section("Alerts") {
-                Toggle("macOS notifications for warnings and critical alerts", isOn: $settings.notificationsEnabled)
-                Stepper("Temperature warning at \(Int(settings.tempWarnC)) °C", value: $settings.tempWarnC, in: 55...85, step: 5)
-                Stepper("Traffic spike at \(Int(settings.spikeMultiplier))× the 30-minute baseline", value: $settings.spikeMultiplier, in: 2...20)
-            }
         }
         .formStyle(.grouped)
         .frame(width: 520)
@@ -62,6 +66,49 @@ struct SettingsView: View {
             } catch {
                 testResult = error.localizedDescription
             }
+        }
+    }
+}
+
+/// Every check, grouped like the Alerts page: turn it off, or change its threshold.
+struct AlertSettings: View {
+    @Environment(AppSettings.self) private var settings
+
+    var body: some View {
+        @Bindable var settings = settings
+        Form {
+            Section {
+                Toggle("macOS notifications for warnings and critical alerts", isOn: $settings.notificationsEnabled)
+                Button("Restore Defaults") { settings.alerts = AlertConfig() }
+                    .disabled(settings.alerts == AlertConfig())
+            }
+            ForEach(Alert.Category.allCases, id: \.self) { category in
+                let rules = AlertRule.allCases.filter { $0.category == category }
+                if !rules.isEmpty {
+                    Section(category.rawValue) {
+                        ForEach(rules) { AlertRuleRow(rule: $0, config: $settings.alerts) }
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 520, height: 600)
+    }
+}
+
+private struct AlertRuleRow: View {
+    let rule: AlertRule
+    @Binding var config: AlertConfig
+
+    var body: some View {
+        let on = Binding(get: { config.isOn(rule) }, set: { on in
+            if on { config.disabled.remove(rule.rawValue) } else { config.disabled.insert(rule.rawValue) }
+        })
+        Toggle(rule.title, isOn: on)
+        if let t = rule.threshold, on.wrappedValue {
+            let value = Binding(get: { config.value(rule) }, set: { config.thresholds[rule.rawValue] = $0 == t.defaultValue ? nil : $0 })
+            Stepper(t.text(value.wrappedValue), value: value, in: t.range, step: t.step)
+                .foregroundStyle(.secondary).padding(.leading, 16)
         }
     }
 }

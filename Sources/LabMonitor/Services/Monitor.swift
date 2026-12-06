@@ -152,8 +152,7 @@ final class Monitor {
 
     private func evaluateAlerts() {
         let input = AlertInput(snapshot: snapshot, history: history, publicChecks: publicChecks,
-                               consecutiveFailures: failures, lastError: lastError,
-                               tempWarnC: settings.tempWarnC, spikeMultiplier: settings.spikeMultiplier)
+                               consecutiveFailures: failures, lastError: lastError, config: settings.alerts)
         for alert in alertCenter.update(AlertRules.evaluate(input)) {
             notifier.post(alert, enabled: settings.notificationsEnabled)
         }

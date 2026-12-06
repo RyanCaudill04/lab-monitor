@@ -56,7 +56,7 @@ You don't need anything on the Pi beyond SSH: the app uses a `Host raspberrypi` 
   - `LogLine.swift`: splits log lines into time, level and message.
 - **`Services/`**: everything that talks to the outside world or decides things.
   - `Monitor.swift`: the coordinator views read from. A refresh cancels any poll in flight, including its ssh, so two polls never overlap.
-  - `AlertRules.swift`: every rule, as a pure function. `AlertCenter.swift` tracks raised and cleared alerts and posts notifications.
+  - `AlertRules.swift`: every rule, as a pure function. `AlertRule` lists the checks, with each one's name and threshold for Settings. `AlertCenter.swift` tracks raised and cleared alerts and posts notifications.
   - `SSHClient.swift`: runs ssh. Cancelling or timing out kills the process.
   - `AppSettings.swift`: Mac-side settings.
 - **`Views/`**: one file per screen, built from shared pieces in `Components.swift` (`Card`/`.well()`, `PageHeader`, `StatusRow`, `IconTile`, `Pill`) and `Theme.swift`.
@@ -67,7 +67,7 @@ Configuration lives in two places, each describing the machine it's about:
 
 | Where | What | How to change it |
 |---|---|---|
-| **Settings** in the app (this Mac) | SSH host, poll interval, router container (`pi-router`), ping target, public sites, alert thresholds, device names | Settings window |
+| **Settings** in the app (this Mac) | SSH host, poll interval, router container (`pi-router`), ping target, public sites, which alerts are on and their thresholds, device names | Settings window |
 | **`~/.config/lab-monitor/services.toml`** on the Pi (optional) | Apps: names, web port, health checks, tunnel, auto-updater, and a `[service.minecraft]` section for Minecraft extras | Copy `pi/services.example.toml`, edit it, then deploy it (below) |
 
 Every Docker Compose project shows up as a generic app even without the file. The file only adds detail. If it has a mistake, the app says so on the Apps screen and falls back to auto-discovery.
@@ -93,7 +93,7 @@ ssh raspberrypi 'mkdir -p ~/.config/lab-monitor' && scp pi/services.toml raspber
 | Terminal | SSH tabs to the Pi, built on [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm). Tabs stay open while you use other screens, and reuse the app's SSH connection |
 | Alerts | active alerts by category, and a history of what was raised and cleared |
 
-Alerts that point to a fix show the command with a **Copy** button. The app never runs fixes itself. The only things it changes on the Pi are the container start/stop/restart buttons and installing or managing apps, and each one asks first.
+Every check can be turned off, and those with a number (temperature, disk and memory, latency, Wi-Fi signal and more) let you change it, in **Settings › Alerts**. Alerts that point to a fix show the command with a **Copy** button. The app never runs fixes itself. The only things it changes on the Pi are the container start/stop/restart buttons and installing or managing apps, and each one asks first.
 
 ### Apps and the SSH tunnel
 
@@ -142,4 +142,4 @@ These are deliberately left for you:
 
 1. **Decode the throttle flags.** Implement `ThrottleFlags.describe` in `Model/ThrottleFlags.swift`. The bit layout is in the comment. `swift test` runs `ThrottleFlagsTests`, which are skipped until you start. Your output appears on the System screen.
 2. **Reserve the PS5's IP.** dnsmasq can pin a MAC to an address with `dhcp-host=bc:33:29:00:00:01,192.168.50.10,ps5`. Add it to `pi/pi-router/dnsmasq.conf`, redeploy, and watch the lease change on the Router screen. Bonus: give the hostname to dnsmasq, so `Lease.displayName` uses it instead of the vendor guess.
-3. **Add your own alert rule.** For example, "PS5 lease is about to expire" or "more than N NAT flows from one device". Add it to `AlertRules.router`, then write a test in `AlertRulesTests` using `SampleSnapshot`.
+3. **Add your own alert rule.** For example, "PS5 lease is about to expire" or "more than N NAT flows from one device". Add a case to `AlertRule` (its name and any threshold, so it shows in Settings), raise it in `AlertRules.router`, then write a test in `AlertRulesTests` using `SampleSnapshot`.

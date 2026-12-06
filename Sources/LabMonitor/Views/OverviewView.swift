@@ -35,7 +35,7 @@ struct OverviewView: View {
                         samples: monitor.history[Metric.cpu], domain: 0...100)
                 Readout(label: "Temperature", value: String(format: "%.1f", h.tempC), unit: "°C",
                         caption: thermalCaption(h), samples: monitor.history[Metric.temp], domain: 30...90,
-                        tint: Theme.series2, level: h.tempC >= monitor.settings.tempWarnC ? .warn : nil)
+                        tint: Theme.series2, level: h.tempC >= monitor.settings.alerts.value(.temperature) ? .warn : nil)
                 Readout(label: "Memory", value: Fmt.pct(h.memUsedFraction * 100), caption: "\(Fmt.bytes(h.memAvailable)) free",
                         samples: monitor.history[Metric.mem], domain: 0...100)
                 VStack(alignment: .leading, spacing: 4) {

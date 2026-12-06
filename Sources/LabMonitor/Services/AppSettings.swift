@@ -23,8 +23,13 @@ final class AppSettings {
 
     // MARK: Alerts
     var notificationsEnabled: Bool { didSet { defaults.set(notificationsEnabled, forKey: "notifications") } }
-    var tempWarnC: Double { didSet { defaults.set(tempWarnC, forKey: "tempWarnC") } }
-    var spikeMultiplier: Double { didSet { defaults.set(spikeMultiplier, forKey: "spikeMultiplier") } }
+    /// Which checks are off, and thresholds you changed (Settings › Alerts).
+    var alerts: AlertConfig {
+        didSet {
+            defaults.set(alerts.disabled.sorted(), forKey: "disabledAlerts")
+            defaults.set(alerts.thresholds, forKey: "alertThresholds")
+        }
+    }
 
     // MARK: Devices
     /// Names you give LAN devices, keyed by MAC address.
@@ -50,8 +55,8 @@ final class AppSettings {
         // Websites you serve through a tunnel, added in Settings. None by default.
         publicURLs = defaults.stringArray(forKey: "publicURLs") ?? []
         notificationsEnabled = defaults.object(forKey: "notifications") as? Bool ?? true
-        tempWarnC = defaults.object(forKey: "tempWarnC") as? Double ?? 75
-        spikeMultiplier = defaults.object(forKey: "spikeMultiplier") as? Double ?? 5
+        alerts = AlertConfig(disabled: Set(defaults.stringArray(forKey: "disabledAlerts") ?? []),
+                             thresholds: defaults.dictionary(forKey: "alertThresholds") as? [String: Double] ?? [:])
         deviceNames = defaults.dictionary(forKey: "deviceNames") as? [String: String] ?? [:]
     }
 }

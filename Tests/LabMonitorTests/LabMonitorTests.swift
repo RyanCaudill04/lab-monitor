@@ -45,10 +45,37 @@ final class SnapshotTests: XCTestCase {
 }
 
 final class AlertRulesTests: XCTestCase {
-    private func alerts(_ s: Snapshot?, failures: Int = 0) -> [Alert] {
+    private func alerts(_ s: Snapshot?, failures: Int = 0, config: AlertConfig = AlertConfig()) -> [Alert] {
         AlertRules.evaluate(AlertInput(snapshot: s, history: History(), publicChecks: [],
-                                       consecutiveFailures: failures, lastError: nil,
+                                       consecutiveFailures: failures, lastError: nil, config: config,
                                        now: Date(timeIntervalSince1970: 1796487000)))
+    }
+
+    func testTurnedOffChecksRaiseNothing() throws {
+        let s = try SampleSnapshot.make()
+        let config = AlertConfig(disabled: [AlertRule.tokenInArgs.rawValue, AlertRule.memoryCgroup.rawValue])
+        let ids = Set(alerts(s, config: config).map(\.id))
+        XCTAssertFalse(ids.contains("sec.token.old_tunnel"))
+        XCTAssertFalse(ids.contains("sys.cgroup"))
+        XCTAssertTrue(ids.contains("cf.outdated.cloudflared"), "other checks still run")
+    }
+
+    func testThresholdsComeFromSettings() throws {
+        let s = try SampleSnapshot.make()
+        let cool = AlertConfig(thresholds: [AlertRule.temperature.rawValue: 40])
+        XCTAssertTrue(alerts(s, config: cool).contains { $0.id == "sys.temp" }, "\(s.host.tempC) °C is above 40")
+        XCTAssertFalse(alerts(s).contains { $0.id == "sys.temp" })
+        let patient = AlertConfig(thresholds: [AlertRule.unreachable.rawValue: 5])
+        XCTAssertTrue(alerts(nil, failures: 4, config: patient).isEmpty)
+        XCTAssertEqual(alerts(nil, failures: 5, config: patient).first?.id, "conn.down")
+    }
+
+    func testOldMinecraftBackupIsNotAnAlert() throws {
+        let s = try SampleSnapshot.make()
+        let later = AlertRules.evaluate(AlertInput(snapshot: s, history: History(), publicChecks: [],
+                                                   consecutiveFailures: 0, lastError: nil,
+                                                   now: Date(timeIntervalSince1970: 1796467002 + 30 * 86400)))
+        XCTAssertFalse(later.contains { $0.id.hasPrefix("svc.mc.backup") })
     }
 
     func testSecurityAndCloudflareFindings() throws {
@@ -324,7 +351,7 @@ final class SSHArgumentsTests: XCTestCase {
 
 final class AlertCenterTests: XCTestCase {
     private func alert(_ id: String, _ severity: Alert.Severity = .warning) -> Alert {
-        Alert(id: id, severity: severity, category: .system, title: id, detail: "")
+        Alert(id: id, severity: severity, rule: .disk, title: id, detail: "")
     }
 
     func testRaiseAndClear() {
