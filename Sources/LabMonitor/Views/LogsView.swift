@@ -14,15 +14,13 @@ struct LogsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             PageHeader(title: "Logs", subtitle: subtitle) {
-                TextField("Filter", text: $filter)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 180)
+                SearchField(text: $filter).frame(width: 180)
             }
             HStack(alignment: .top, spacing: Theme.gap) {
                 sourceList.frame(width: 250)
                 VStack(alignment: .leading, spacing: 0) {
                     controls
-                    Divider().opacity(0.5)
+                    Hairline()
                     output
                 }
                 .background(Theme.well, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
@@ -89,28 +87,19 @@ struct LogsView: View {
 
     private var controls: some View {
         HStack(spacing: 12) {
-            Picker("Show", selection: $minLevel) {
-                Text("All").tag(LogLine.Level.plain)
-                Text("Warnings").tag(LogLine.Level.warning)
-                Text("Errors").tag(LogLine.Level.error)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
-            Picker("Lines", selection: $lineCount) {
-                ForEach([100, 200, 500, 2000], id: \.self) { Text("Last \($0) lines").tag($0) }
-            }
-            .labelsHidden()
-            .fixedSize()
+            PillPicker(options: [(LogLine.Level.plain, "All"), (.warning, "Warnings"), (.error, "Errors")], selection: $minLevel)
+            DropPicker(options: [100, 200, 500, 2000].map { ($0, "Last \($0) lines") }, selection: $lineCount)
             Spacer()
-            if loading { ProgressView().controlSize(.small) }
+            if loading { Spinner(size: 12) }
             Toggle("Follow", isOn: $follow)
-                .toggleStyle(.switch).controlSize(.small)
+                .toggleStyle(.inlineSwitch)
+                .font(Theme.label)
                 .help("Reload every 5 seconds")
             Button("Copy") {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(visible.map(\.message).joined(separator: "\n"), forType: .string)
             }
+            .buttonStyle(.smallQuietAction)
             .disabled(visible.isEmpty)
         }
         .padding(.horizontal, 14)
@@ -125,15 +114,10 @@ struct LogsView: View {
 
     @ViewBuilder private var output: some View {
         if let error {
-            ContentUnavailableView {
-                Label("Couldn't load logs", systemImage: "exclamationmark.triangle")
-            } description: { Text(error) }
+            EmptyState("Couldn't load logs", symbol: "exclamationmark.triangle", message: error)
         } else if visible.isEmpty {
-            ContentUnavailableView {
-                Label(lines.isEmpty ? "No output yet" : "Nothing matches", systemImage: "text.magnifyingglass")
-            } description: {
-                Text(lines.isEmpty ? "This source hasn't logged anything." : "Try a different filter or show all levels.")
-            }
+            EmptyState(lines.isEmpty ? "No output yet" : "Nothing matches", symbol: "text.magnifyingglass",
+                       message: lines.isEmpty ? "This source hasn't logged anything." : "Try a different filter or show all levels.")
         } else {
             ScrollViewReader { proxy in
                 ScrollView {

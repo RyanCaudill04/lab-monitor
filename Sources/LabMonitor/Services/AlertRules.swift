@@ -29,7 +29,7 @@ struct Alert: Identifiable, Equatable {
 /// threshold let you change it.
 enum AlertRule: String, CaseIterable, Identifiable {
     case unreachable
-    case temperature, throttling, disk, memory, memoryCgroup
+    case temperature, throttling, disk, driveMissing, memory, memoryCgroup
     case containerDown, containerUnhealthy, containerRestarting, tokenInArgs
     case routerContainer, dhcp, forwarding, natRules, cable, natTable, packetLoss, latency, wifi
     case tunnelAuth, tunnelDown, tunnelDegraded, tunnelOutdated, trafficSpike, serverErrors, publicSite
@@ -50,7 +50,7 @@ enum AlertRule: String, CaseIterable, Identifiable {
     var category: Alert.Category {
         switch self {
         case .unreachable: return .connection
-        case .temperature, .throttling, .disk, .memory, .memoryCgroup: return .system
+        case .temperature, .throttling, .disk, .driveMissing, .memory, .memoryCgroup: return .system
         case .containerDown, .containerUnhealthy, .containerRestarting: return .containers
         case .tokenInArgs: return .security
         case .routerContainer, .dhcp, .forwarding, .natRules, .cable, .natTable, .packetLoss, .latency, .wifi: return .router
@@ -66,6 +66,7 @@ enum AlertRule: String, CaseIterable, Identifiable {
         case .temperature: return "CPU temperature"
         case .throttling: return "Pi is throttling"
         case .disk: return "Disk almost full"
+        case .driveMissing: return "Drive not mounted"
         case .memory: return "Memory almost full"
         case .memoryCgroup: return "Per-container memory is off"
         case .containerDown: return "Container stopped"
@@ -178,9 +179,20 @@ enum AlertRules {
             out.append(Alert(id: "sys.throttle", severity: .critical, rule: .throttling,
                              title: "Pi is throttling right now", detail: "vcgencmd reports \(Fmt.hex(t)). Usually a weak power supply (under-voltage) or heat."))
         }
-        if (1 - h.diskUsedFraction) * 100 < c.value(.disk) {
-            out.append(Alert(id: "sys.disk", severity: .warning, rule: .disk,
-                             title: "Disk almost full", detail: "\(Fmt.bytes(h.diskFree)) free of \(Fmt.bytes(h.diskTotal))."))
+        // Every mounted partition big enough to matter (not the small boot partitions).
+        for d in s.storage.drives {
+            for p in d.partitions {
+                guard let mount = p.mountpoint, let size = p.fsSize, let free = p.fsAvail, let fraction = p.usedFraction,
+                      size >= 2_000_000_000, (1 - fraction) * 100 < c.value(.disk) else { continue }
+                out.append(Alert(id: "sys.disk.\(mount)", severity: .warning, rule: .disk,
+                                 title: "\(d.kind) almost full", detail: "\(Fmt.bytes(free)) free of \(Fmt.bytes(size)) on \(mount)."))
+            }
+        }
+        for mount in s.storage.unmounted {
+            out.append(Alert(id: "sys.unmounted.\(mount)", severity: .warning, rule: .driveMissing,
+                             title: "\(mount) isn't mounted",
+                             detail: "/etc/fstab lists a drive for \(mount), but it isn't mounted. Check the drive is connected, then mount it again.",
+                             fix: "sudo mount -a"))
         }
         if (1 - h.memUsedFraction) * 100 < c.value(.memory) {
             out.append(Alert(id: "sys.mem", severity: .warning, rule: .memory,

@@ -10,11 +10,9 @@ struct DevicesView: View {
             let online = r.leases.filter(\.isReachable).count
             Page(title: "Devices", subtitle: "\(r.leases.count) on the Pi's network, \(online) online") {
                 if r.leases.isEmpty {
-                    ContentUnavailableView {
-                        Label("No devices yet", systemImage: "cable.connector")
-                    } description: {
-                        Text("Plug something into the Pi's Ethernet port and it will show up here.")
-                    }
+                    EmptyState("No devices yet", symbol: "cable.connector",
+                               message: "Plug something into the Pi's Ethernet port and it will show up here.")
+                    .frame(height: 260)
                     .well()
                 }
                 ForEach(r.leases) { DeviceCard(lease: $0, router: r, onlyDevice: r.leases.count == 1) }
@@ -28,8 +26,6 @@ struct DeviceCard: View {
     var lease: Lease
     var router: Router
     var onlyDevice: Bool
-    @State private var renaming = false
-    @State private var newName = ""
 
     var body: some View {
         let name = monitor.settings.name(for: lease)
@@ -48,7 +44,7 @@ struct DeviceCard: View {
                     .font(Theme.label)
                 }
                 Spacer()
-                Button("Rename") { newName = name; renaming = true }
+                Button("Rename") { rename(from: name) }.buttonStyle(.smallQuietAction)
             }
 
             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 12) {
@@ -85,16 +81,19 @@ struct DeviceCard: View {
                 }
             }
         }
-        .alert("Rename device", isPresented: $renaming) {
-            TextField("Name", text: $newName)
-            Button("Save") {
-                let trimmed = newName.trimmingCharacters(in: .whitespaces)
-                monitor.settings.deviceNames[lease.mac] = trimmed.isEmpty ? nil : trimmed
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Shown everywhere in Lab Monitor for \(lease.mac).")
-        }
+    }
+
+    private func rename(from name: String) {
+        let mac = lease.mac
+        Dialogs.shared.show(LabDialog(
+            title: "Rename device",
+            message: "Shown everywhere in Lab Monitor for \(mac).",
+            symbol: "pencil",
+            input: .init(placeholder: "Name", text: name),
+            buttons: [.cancel, DialogButton("Save", role: .primary) { text in
+                let trimmed = text.trimmingCharacters(in: .whitespaces)
+                monitor.settings.deviceNames[mac] = trimmed.isEmpty ? nil : trimmed
+            }]))
     }
 
     private func column<C: View>(_ title: String, empty: String, isEmpty: Bool, @ViewBuilder content: () -> C) -> some View {

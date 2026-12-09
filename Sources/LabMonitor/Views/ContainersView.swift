@@ -4,8 +4,6 @@ struct ContainersView: View {
     @Environment(Monitor.self) private var monitor
     @State private var search = ""
     @State private var selected: Container.ID?
-    @State private var pending: (action: Monitor.ContainerAction, name: String)?
-    @State private var actionError: String?
     @State private var busy: String?
     /// nil = grouped by Compose project; otherwise one list ranked by this usage measure.
     @State private var sort: UsageMetric?
@@ -16,33 +14,35 @@ struct ContainersView: View {
             let running = s.containers.filter(\.isRunning).count
             VStack(spacing: 0) {
             PageHeader(title: "Containers", subtitle: "\(running) running, \(s.containers.count - running) stopped") {
-                Picker("Sort", selection: $sort) {
-                    Text("By project").tag(UsageMetric?.none)
-                    Divider()
-                    ForEach(UsageMetric.allCases) { Text("By \($0.rawValue.lowercased())").tag(UsageMetric?.some($0)) }
-                }
-                .labelsHidden()
-                .fixedSize()
-                TextField("Filter", text: $search)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 180)
+                DropPicker(options: [(UsageMetric?.none, "By project")]
+                           + UsageMetric.allCases.map { (UsageMetric?.some($0), "By \($0.rawValue.lowercased())") },
+                           selection: $sort)
+                SearchField(text: $search).frame(width: 180)
             }
             HStack(alignment: .top, spacing: Theme.gap) {
-                List(selection: $selected) {
-                    ForEach(groups, id: \.project) { group in
-                        Section(group.project) {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        ForEach(groups, id: \.project) { group in
+                            Text(group.project).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+                                .padding(.horizontal, 10).padding(.top, 10).padding(.bottom, 2)
                             ForEach(group.containers) { c in
-                                ContainerRow(container: c, metric: sort ?? .cpu, busy: busy == c.name)
-                                    .tag(c.id)
-                                    .contextMenu { actions(for: c) }
+                                Button { selected = c.id } label: {
+                                    ContainerRow(container: c, metric: sort ?? .cpu, busy: busy == c.name)
+                                }
+                                .buttonStyle(RowButtonStyle(selected: selected == c.id))
+                                .accessibilityAddTraits(selected == c.id ? .isSelected : [])
                             }
                         }
                     }
+                    .padding(6)
                 }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
-                .well(padding: 6)
+                .scrollIndicators(.never)
+                .well(padding: 0)
                 .frame(width: 460)
+                .focusable()
+                .focusEffectDisabled()
+                .onKeyPress(.downArrow) { step(1, in: groups) }
+                .onKeyPress(.upArrow) { step(-1, in: groups) }
                 .onAppear {
                     // Open on the first container instead of an empty half-window.
                     if selected == nil { selected = s.containers.sorted { $0.name < $1.name }.first(where: \.isRunning)?.id }
@@ -50,9 +50,9 @@ struct ContainersView: View {
 
                 Group {
                     if let id = selected, let c = s.containers.first(where: { $0.id == id }) {
-                        ContainerDetail(container: c, actions: AnyView(HStack { actions(for: c) }))
+                        ContainerDetail(container: c, actions: AnyView(HStack(spacing: 8) { actions(for: c) }))
                     } else {
-                        ContentUnavailableView("Select a container", systemImage: "shippingbox")
+                        EmptyState("Select a container", symbol: "shippingbox")
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -60,34 +60,33 @@ struct ContainersView: View {
             .padding(.horizontal, Theme.margin)
             .padding(.bottom, Theme.margin)
             }
-            .confirmationDialog(confirmTitle, isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) {
-                if let p = pending {
-                    Button("\(p.action.rawValue.capitalized) \(p.name)", role: p.action == .stop ? .destructive : nil) {
-                        run(p.action, p.name)
-                    }
-                }
-            } message: {
-                Text(confirmMessage)
-            }
-            .alert("Docker command failed", isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
-                Button("OK") {}
-            } message: { Text(actionError ?? "") }
         }
     }
 
     @ViewBuilder
     private func actions(for c: Container) -> some View {
         if c.isRunning {
-            Button("Restart") { pending = (.restart, c.name) }
-            Button("Stop") { pending = (.stop, c.name) }
+            Button("Restart") { confirm(.restart, c.name) }.buttonStyle(.smallQuietAction)
+            Button("Stop") { confirm(.stop, c.name) }.buttonStyle(.smallQuietAction)
         } else {
-            Button("Start") { pending = (.start, c.name) }
+            Button("Start") { confirm(.start, c.name) }.buttonStyle(.smallAction)
         }
     }
 
-    private var confirmTitle: String {
-        guard let p = pending else { return "" }
-        return "\(p.action.rawValue.capitalized) \(p.name)?"
+    private func confirm(_ action: Monitor.ContainerAction, _ name: String) {
+        Dialogs.shared.confirm("\(action.rawValue.capitalized) \(name)?", confirmMessage(action, name),
+                               action: "\(action.rawValue.capitalized) \(name)", destructive: action == .stop) {
+            run(action, name)
+        }
+    }
+
+    /// Arrow keys move the selection through the list as shown.
+    private func step(_ delta: Int, in groups: [(project: String, containers: [Container])]) -> KeyPress.Result {
+        let ids = groups.flatMap(\.containers).map(\.id)
+        guard !ids.isEmpty else { return .ignored }
+        let index = selected.flatMap { ids.firstIndex(of: $0) } ?? (delta > 0 ? -1 : ids.count)
+        selected = ids[min(max(index + delta, 0), ids.count - 1)]
+        return .handled
     }
 
     /// Project groups, or a single list ranked by the chosen usage measure.
@@ -109,25 +108,24 @@ struct ContainersView: View {
         search.isEmpty || c.name.localizedCaseInsensitiveContains(search) || c.image.localizedCaseInsensitiveContains(search)
     }
 
-    private var confirmMessage: String {
-        guard let p = pending else { return "" }
-        if p.name == monitor.snapshot?.router?.container {
+    private func confirmMessage(_ action: Monitor.ContainerAction, _ name: String) -> String {
+        if name == monitor.snapshot?.router?.container {
             return "This is the Pi router. Devices on its network lose internet until it's running again."
         }
-        if p.name.contains("cloudflared") {
+        if name.contains("cloudflared") {
             return "Sites behind this tunnel go offline while it's down."
         }
-        if let svc = monitor.snapshot?.services.first(where: { $0.containers.contains(p.name) }) {
+        if let svc = monitor.snapshot?.services.first(where: { $0.containers.contains(name) }) {
             return svc.minecraft != nil ? "Part of \(svc.name). Players will be disconnected."
-                                        : "Part of \(svc.name). It may be unavailable while this is \(p.action == .stop ? "stopped" : "restarting")."
+                                        : "Part of \(svc.name). It may be unavailable while this is \(action == .stop ? "stopped" : "restarting")."
         }
-        return "Runs `docker \(p.action.rawValue) \(p.name)` on the Pi."
+        return "Runs docker \(action.rawValue) \(name) on the Pi."
     }
 
     private func run(_ action: Monitor.ContainerAction, _ name: String) {
         busy = name
         Task {
-            do { try await monitor.perform(action, on: name) } catch { actionError = error.localizedDescription }
+            do { try await monitor.perform(action, on: name) } catch { Dialogs.shared.alert("Docker command failed", error.localizedDescription) }
             busy = nil
         }
     }
@@ -144,7 +142,7 @@ struct ContainerRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            if busy { ProgressView().controlSize(.small) } else { StatusDot(level: container.level) }
+            if busy { Spinner(size: 12) } else { StatusDot(level: container.level) }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(container.name).font(.body.weight(.medium))
@@ -221,10 +219,11 @@ struct ContainerDetail: View {
                         FixCommand(command: "docker rm \(container.name)")
                     }
                 }
-                Card("Latest log lines", trailing: AnyView(Button {
-                    Task { await loadLogs() }
-                } label: { Label("Reload", systemImage: "arrow.clockwise") }.controlSize(.small))) {
-                    if loadingLogs { ProgressView() }
+                Card("Latest log lines", trailing: AnyView(HStack(spacing: 8) {
+                    if loadingLogs { Spinner(size: 12) }
+                    Button { Task { await loadLogs() } } label: { Label("Reload", systemImage: "arrow.clockwise") }
+                        .buttonStyle(.smallQuietAction)
+                })) {
                     Text(logs.isEmpty ? "This container hasn't logged anything." : logs)
                         .font(.system(size: 11, design: .monospaced))
                         .lineSpacing(2)

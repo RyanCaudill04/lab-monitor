@@ -158,6 +158,78 @@ class Services(unittest.TestCase):
         self.assertEqual((services, info["found"], info["error"]), ([], False, None))
 
 
+class Storage(unittest.TestCase):
+    def test_docker_sizes_count_in_thousands(self):
+        self.assertEqual(collector.parse_docker_size("3.994GB"), 3_994_000_000)
+        self.assertEqual(collector.parse_docker_size("45.41kB"), 45_410)
+        self.assertEqual(collector.parse_docker_size("618.4MB (15%)"), 618_400_000)
+        self.assertEqual(collector.parse_docker_size("0B (0%)"), 0)
+        self.assertEqual(collector.parse_docker_size(""), 0)
+
+    def test_movable_folder_on_every_data_drive(self):
+        home = os.path.expanduser("~")
+        drives = [{"partitions": [
+            {"mountpoint": "/boot/firmware", "fs_size": 500_000_000},
+            {"mountpoint": "/mnt/data", "fs_size": 250_000_000_000},
+            {"mountpoint": None, "fs_size": None}]}]
+        self.assertEqual(collector.data_mounts(drives), ["/", "/mnt/data"])
+        old = dict(collector.CONFIG)
+        collector.CONFIG["movable_folders"] = ["~/media/Movies", "/srv/files"]
+        try:
+            folders = collector.movable_folders(drives)
+        finally:
+            collector.CONFIG.clear()
+            collector.CONFIG.update(old)
+        movies, files = folders
+        self.assertEqual([l["path"] for l in movies["locations"]],
+                         [os.path.join(home, "media", "Movies"), "/mnt/data/media/Movies"],
+                         "a folder in home keeps its path below home")
+        self.assertEqual([l["path"] for l in files["locations"]], ["/srv/files", "/mnt/data/srv/files"],
+                         "any other folder keeps its path below its drive")
+
+    def test_items_inside_movable_folders(self):
+        with tempfile.TemporaryDirectory() as root:
+            os.makedirs(os.path.join(root, "Film (2001)"))
+            with open(os.path.join(root, "Film (2001)", "film.mkv"), "wb") as f:
+                f.write(b"x" * 5000)
+            os.makedirs(os.path.join(root, ".hidden"))
+            old = dict(collector.CONFIG)
+            collector.CONFIG["movable_folders"] = [root]
+            try:
+                usage = collector.measure_usage()
+            finally:
+                collector.CONFIG.clear()
+                collector.CONFIG.update(old)
+        [film] = usage["items"]
+        self.assertEqual((film["folder"], film["name"]), (root, "Film (2001)"))
+        self.assertGreaterEqual(film["bytes"], 5000)
+        self.assertEqual(usage["movable"], [root])
+
+    def test_unmounted_fstab_entries(self):
+        fstab = ("proc /proc proc defaults 0 0\n"
+                 "PARTUUID=1-02 / ext4 defaults,noatime 0 1\n"
+                 "# UUID=old /mnt/old ext4 defaults 0 2\n"
+                 "UUID=abc /mnt/sd ext4 defaults,noatime,nofail 0 2\n"
+                 "UUID=def /mnt/usb ext4 noauto 0 2\n")
+        self.assertEqual(collector.unmounted_fstab(fstab, {"/", "/proc"}), ["/mnt/sd"])
+        self.assertEqual(collector.unmounted_fstab(fstab, {"/", "/mnt/sd"}), [])
+
+    def test_stale_cache_is_returned_while_it_refreshes(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "usage.json")
+            with open(path, "w") as f:
+                f.write('{"t": 1, "movable": [], "places": [], "items": [], "docker": []}')
+            os.utime(path, (0, 0))
+            refreshed = []
+            old_cache, old_refresh = collector.USAGE_CACHE, collector.refresh_usage_in_background
+            collector.USAGE_CACHE, collector.refresh_usage_in_background = path, refreshed.append
+            try:
+                self.assertEqual(collector.space_usage()["t"], 1)
+            finally:
+                collector.USAGE_CACHE, collector.refresh_usage_in_background = old_cache, old_refresh
+            self.assertEqual(refreshed, [path])
+
+
 class Privacy(unittest.TestCase):
     def test_scrub_removes_tokens(self):
         line = "tunnel run --token eyJhIjoiZmFrZS1hY2NvdW50LWZvci10ZXN0cyJ9 password=hunter2"

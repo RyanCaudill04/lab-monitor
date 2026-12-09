@@ -15,7 +15,6 @@ struct AppsView: View {
         if let s = monitor.snapshot {
             let installed = Set(s.services.compactMap(\.appId))
             let presets = AppPresets.all.filter { !installed.contains($0.id) }
-            @Bindable var apps = apps
 
             Page(title: "Apps", subtitle: subtitle(s)) {
                 let issues = monitor.alerts(in: .services)
@@ -44,10 +43,6 @@ struct AppsView: View {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { request = InstallRequest(preset: AppPresets.transmission) }
                 }
             }
-            .alert(apps.notice?.title ?? "", isPresented: Binding(
-                get: { apps.notice != nil }, set: { if !$0 { apps.notice = nil } })) {
-                Button("OK") {}
-            } message: { Text(apps.notice?.message ?? "") }
         }
     }
 
@@ -66,9 +61,7 @@ private struct AppTile: View {
     var snapshot: Snapshot
     /// Set for media apps: opens Add Media, with any files dropped on the tile.
     var addMedia: (([URL]) -> Void)?
-    @State private var removing = false
     @State private var dropTargeted = false
-    @State private var openError: String?
 
     /// Containers decide, or for an app without any, whether its web interface answers.
     private var running: Bool {
@@ -101,12 +94,12 @@ private struct AppTile: View {
                 .contentShape(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
                 .opacity(busy == nil ? 1 : 0.6)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.pressable)
             .disabled(service.webPort == nil || busy != nil)
             .help(service.webPort == nil ? "This app has no web interface" : "Open \(service.name) in your browser")
 
             HStack(spacing: 6) {
-                if busy != nil { ProgressView().controlSize(.small) }
+                if busy != nil { Spinner(size: 13) }
                 menu.disabled(busy != nil)
             }
             .padding(12)
@@ -125,36 +118,45 @@ private struct AppTile: View {
             addMedia(urls)
             return true
         } isTargeted: { dropTargeted = addMedia != nil && $0 }
-        .confirmationDialog("Uninstall \(service.name)?", isPresented: $removing) {
-            Button("Uninstall, keep its data") { Task { await apps.uninstall(service, deleteData: false) } }
-            Button("Uninstall and delete its data", role: .destructive) { Task { await apps.uninstall(service, deleteData: true) } }
-        } message: {
-            Text("Runs its uninstall command. Its folder ~/lab-apps/\(service.appId ?? "") can be kept for a reinstall, or deleted for good.")
-        }
-        .alert("Couldn't open \(service.name)", isPresented: Binding(get: { openError != nil }, set: { if !$0 { openError = nil } })) {
-            Button("OK") {}
-        } message: { Text(openError ?? "") }
     }
 
     private var menu: some View {
-        Menu {
-            if service.webPort != nil { Button("Open in Browser", action: open) }
-            if let addMedia { Button("Add Media…") { addMedia([]) } }
-            if canStartStop {
-                Button(running ? "Stop" : "Start") { Task { await apps.setRunning(service, !running) } }
-            }
-            if service.appId != nil {
-                Divider()
-                if service.commands.contains("update") { Button("Update") { Task { await apps.update(service) } } }
-                Button("Uninstall…", role: .destructive) { removing = true }
-            }
-        } label: {
-            Image(systemName: "ellipsis.circle").font(.system(size: 16))
+        DropMenu(items: menuItems) {
+            Image(systemName: "ellipsis")
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
+        .buttonStyle(.icon)
         .accessibilityLabel("\(service.name) actions")
+    }
+
+    private var menuItems: [MenuItem] {
+        var items: [MenuItem] = []
+        if service.webPort != nil { items.append(MenuItem("Open in Browser", symbol: "safari", action: open)) }
+        if let addMedia { items.append(MenuItem("Add Media…", symbol: "plus.rectangle.on.folder") { addMedia([]) }) }
+        if canStartStop {
+            items.append(MenuItem(running ? "Stop" : "Start", symbol: running ? "stop.fill" : "play.fill") {
+                Task { await apps.setRunning(service, !running) }
+            })
+        }
+        if service.appId != nil {
+            items.append(.divider)
+            if service.commands.contains("update") {
+                items.append(MenuItem("Update", symbol: "arrow.down.circle") { Task { await apps.update(service) } })
+            }
+            items.append(MenuItem("Uninstall…", symbol: "trash", destructive: true, action: confirmUninstall))
+        }
+        return items
+    }
+
+    private func confirmUninstall() {
+        Dialogs.shared.show(LabDialog(
+            title: "Uninstall \(service.name)?",
+            message: "Runs its uninstall command. Its folder ~/lab-apps/\(service.appId ?? "") can be kept for a reinstall, or deleted for good.",
+            symbol: "trash",
+            buttons: [
+                .cancel,
+                DialogButton("Uninstall, keep its data") { _ in Task { await apps.uninstall(service, deleteData: false) } },
+                DialogButton("Uninstall and delete its data", role: .destructive) { _ in Task { await apps.uninstall(service, deleteData: true) } },
+            ]))
     }
 
     private var symbol: String {
@@ -172,7 +174,7 @@ private struct AppTile: View {
         guard let port = service.webPort else { return }
         Task {
             do { try await forwarder.open(remotePort: port, host: monitor.settings.sshHost) }
-            catch { openError = error.localizedDescription }
+            catch { Dialogs.shared.alert("Couldn't open \(service.name)", error.localizedDescription) }
         }
     }
 }
@@ -213,7 +215,7 @@ private struct AddAppTile: View {
                 }
                 Spacer()
                 if let busy {
-                    ProgressView().controlSize(.small)
+                    Spinner(size: 12)
                     Text(busy).font(.caption)
                 } else {
                     Button(preset == nil ? "Set Up…" : "Install…", action: install).buttonStyle(.action)

@@ -70,6 +70,16 @@ final class AlertRulesTests: XCTestCase {
         XCTAssertEqual(alerts(nil, failures: 5, config: patient).first?.id, "conn.down")
     }
 
+    func testEachDriveIsCheckedForSpace() throws {
+        let s = try SampleSnapshot.make()
+        XCTAssertFalse(alerts(s).contains { $0.rule == .disk }, "both drives have plenty free")
+        let strict = AlertConfig(thresholds: [AlertRule.disk.rawValue: 99])   // SSD 95.6% free, SD card 99.8%
+        let ids = Set(alerts(s, config: strict).map(\.id))
+        XCTAssertTrue(ids.contains("sys.disk./"))
+        XCTAssertFalse(ids.contains("sys.disk./mnt/data"))
+        XCTAssertFalse(ids.contains("sys.disk./boot/firmware"), "small boot partitions don't count")
+    }
+
     func testOldMinecraftBackupIsNotAnAlert() throws {
         let s = try SampleSnapshot.make()
         let later = AlertRules.evaluate(AlertInput(snapshot: s, history: History(), publicChecks: [],
@@ -111,6 +121,28 @@ final class AlertRulesTests: XCTestCase {
         let out = AlertRules.evaluate(AlertInput(snapshot: try SampleSnapshot.make(), history: h, publicChecks: [],
                                                  consecutiveFailures: 0, lastError: nil, now: now))
         XCTAssertTrue(out.contains { $0.id == "cf.spike.cloudflared" })
+    }
+}
+
+final class StorageTests: XCTestCase {
+    func testDrivesAndMedia() throws {
+        let storage = try SampleSnapshot.make().storage
+        XCTAssertEqual(storage.drives.map(\.kind), ["SSD", "SD card"])
+        XCTAssertEqual(storage.drive(holding: "/mnt/data")?.symbol, "sdcard.fill")
+        let root = try XCTUnwrap(storage.drives[0].partitions.last)
+        XCTAssertEqual(root.used, 21_000_000_000)
+        XCTAssertEqual(try XCTUnwrap(root.usedFraction), 0.0436, accuracy: 0.001, "like df: used / (used + free)")
+        XCTAssertEqual(storage.usage?.items.map(\.mount), ["/", "/mnt/data"])
+        XCTAssertEqual(storage.movable.first?.locations.map(\.path), ["/home/pi/media/Movies", "/mnt/data/media/Movies"])
+    }
+
+    func testMoveChecksTheDriveAndNeverOverwrites() {
+        let item = Storage.Item(folder: "~/media/Movies", name: "Film's Title", path: "/home/pi/media/Movies/Film's Title", mount: "/", bytes: 1)
+        let toData = AppManager.moveCommand(item, to: .init(mount: "/mnt/data", path: "/mnt/data/media/Movies", exists: false))
+        XCTAssertTrue(toData.contains("mountpoint -q '/mnt/data'"))
+        XCTAssertTrue(toData.contains("[ ! -e '/mnt/data/media/Movies/Film'\\''s Title' ]"), toData)
+        let toRoot = AppManager.moveCommand(item, to: .init(mount: "/", path: "/home/pi/media/Movies", exists: true))
+        XCTAssertFalse(toRoot.contains("mountpoint"), "/ is always mounted")
     }
 }
 
@@ -421,5 +453,34 @@ final class ThrottleFlagsTests: XCTestCase {
         XCTAssertTrue(ThrottleFlags.isActive(0x4))
         XCTAssertFalse(ThrottleFlags.isActive(0x40000))
         XCTAssertTrue(ThrottleFlags.happenedSinceBoot(0x40000))
+    }
+}
+
+final class HistoryMergeTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 100_000)
+    private func at(_ secondsAgo: Double, _ v: Double) -> Sample { Sample(date: now.addingTimeInterval(-secondsAgo), value: v) }
+
+    func testPiRecordThenNewerLiveReadings() {
+        var live = History()
+        for (ago, v) in [(200.0, 1.0), (50, 2), (5, 3)] { live.record("cpu", v, at: now.addingTimeInterval(-ago)) }
+        let pi = ["cpu": [at(7200, 9), at(3000, 8), at(180, 7)]]   // the first is outside the hour
+        let h = History.merged(pi: pi, bucket: 60, live: live, window: 3600, now: now)
+        XCTAssertEqual(h["cpu"].map(\.value), [8, 7, 2, 3])   // live from after the Pi's last minute
+        XCTAssertEqual(h.last("cpu"), 3)
+    }
+
+    func testNewestLiveReadingIsAlwaysLast() {
+        var live = History()
+        live.record("cpu", 42, at: now.addingTimeInterval(-10))
+        // A 7-day window: the Pi's last bucket started 20 min ago and covers until now.
+        let h = History.merged(pi: ["cpu": [at(1200, 5)]], bucket: 2520, live: live, window: 7 * 86400, now: now)
+        XCTAssertEqual(h["cpu"].map(\.value), [5, 42])
+    }
+
+    func testWithoutThePiItsJustLiveReadings() {
+        var live = History()
+        live.record("mem", 50, at: now.addingTimeInterval(-30))
+        let h = History.merged(pi: [:], bucket: 60, live: live, window: 3600, now: now)
+        XCTAssertEqual(h["mem"].map(\.value), [50])
     }
 }

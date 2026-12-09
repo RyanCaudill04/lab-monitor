@@ -10,6 +10,7 @@ enum NavSection: String, CaseIterable, Identifiable {
     case containers = "Containers"
     case usage = "Usage"
     case system = "System"
+    case storage = "Storage"
     case logs = "Logs"
     case terminal = "Terminal"
 
@@ -25,6 +26,7 @@ enum NavSection: String, CaseIterable, Identifiable {
         case .containers: return "shippingbox"
         case .usage: return "chart.bar.xaxis"
         case .system: return "cpu"
+        case .storage: return "internaldrive"
         case .logs: return "text.alignleft"
         case .terminal: return "terminal"
         }
@@ -34,6 +36,7 @@ enum NavSection: String, CaseIterable, Identifiable {
 /// Window layout: sidebar on the frame, one rounded canvas for content.
 struct ContentView: View {
     @Environment(Monitor.self) private var monitor
+    @Environment(AppManager.self) private var apps
     @State private var selection: NavSection
 
     init(initialSelection: NavSection = .overview) {
@@ -53,18 +56,20 @@ struct ContentView: View {
         .ignoresSafeArea()
         .font(Theme.body)
         .tint(Theme.accent)
+        .dialogHost()
+        // Install results, upload results and errors from any screen.
+        .onChange(of: apps.notice?.id) {
+            guard let notice = apps.notice else { return }
+            Dialogs.shared.alert(notice.title, notice.message, symbol: "info.circle")
+            apps.notice = nil
+        }
     }
 
     @ViewBuilder private var detail: some View {
         if monitor.snapshot == nil {
             if case .failed(let msg) = monitor.connection {
-                ContentUnavailableView {
-                    Label("Can't reach the Pi", systemImage: "wifi.exclamationmark")
-                } description: {
-                    Text(msg)
-                } actions: {
-                    Button("Try again") { monitor.refreshNow() }
-                }
+                EmptyState("Can't reach the Pi", symbol: "wifi.exclamationmark", message: msg,
+                           actionTitle: "Try again") { monitor.refreshNow() }
             } else {
                 Waiting()
             }
@@ -78,7 +83,8 @@ struct ContentView: View {
             case .apps: AppsView()
             case .containers: ContainersView()
             case .usage: UsageView()
-            case .system: SystemView()
+            case .system: SystemView(go: { selection = $0 })
+            case .storage: StorageView()
             case .logs: LogsView()
             case .terminal: TerminalScreen()
             }
@@ -121,6 +127,7 @@ struct Sidebar: View {
             row(.containers)
             row(.usage)
             row(.system)
+            row(.storage)
             row(.logs)
             row(.terminal)
 
@@ -135,8 +142,7 @@ struct Sidebar: View {
                 }
                 Spacer()
                 SettingsLink { Image(systemName: "gearshape") }
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(.secondary)
+                    .buttonStyle(.icon)
                     .help("Settings")
                     .accessibilityLabel("Settings")
             }

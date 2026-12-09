@@ -110,21 +110,12 @@ struct PageHeader<Accessory: View>: View {
             Spacer(minLength: 12)
             accessory
             Text(monitor.connectionSummary).font(Theme.label).foregroundStyle(.secondary).monospacedDigit()
-            Menu {
-                Picker("Check every", selection: Bindable(settings).interval) {
-                    Text("3 seconds").tag(3.0)
-                    Text("5 seconds").tag(5.0)
-                    Text("15 seconds").tag(15.0)
-                    Text("1 minute").tag(60.0)
-                }
-            } label: {
-                Image(systemName: "arrow.clockwise")
-            } primaryAction: {
-                monitor.refreshNow()
-            }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-            .help("Refresh now. Hold for how often Lab Monitor checks.")
+            DropPicker(options: AppSettings.intervals, selection: Bindable(settings).interval)
+                .help("How often Lab Monitor checks the Pi")
+            Button { monitor.refreshNow() } label: { Image(systemName: "arrow.clockwise") }
+                .buttonStyle(.icon)
+                .help("Refresh now (⌘R)")
+                .accessibilityLabel("Refresh now")
         }
         .padding(.horizontal, Theme.margin)
         .padding(.top, 22)
@@ -173,6 +164,7 @@ struct Readout: View {
 }
 
 struct Sparkline: View {
+    @Environment(AppSettings.self) private var settings
     var samples: [Sample]
     var tint: Color = Theme.series1
     var domain: ClosedRange<Double>? = nil
@@ -191,6 +183,7 @@ struct Sparkline: View {
                     .interpolationMethod(.monotone)
             }
             .chartYScale(domain: domain ?? autoDomain)
+            .chartXScale(domain: settings.chartDomain())
             .chartXAxis(.hidden)
             .chartYAxis(.hidden)
             .accessibilityHidden(true)
@@ -285,7 +278,7 @@ struct FixCommand: View {
                 NSPasteboard.general.setString(command, forType: .string)
                 copied = true
             }
-            .controlSize(.small)
+            .buttonStyle(.smallQuietAction)
         }
         .padding(.horizontal, 10).padding(.vertical, 7)
         .background(Theme.panel, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -313,7 +306,7 @@ struct AlertRow: View {
                     Text(alert.detail).font(.callout).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     if let fix = alert.fix {
-                        DisclosureGroup(isExpanded: $showFix) {
+                        Disclosure(isExpanded: $showFix) {
                             FixCommand(command: fix).padding(.top, 4)
                         } label: {
                             Text("Suggested fix").font(.callout)
@@ -329,11 +322,8 @@ struct AlertRow: View {
 /// Shown before the first snapshot arrives.
 struct Waiting: View {
     var body: some View {
-        ContentUnavailableView {
-            Label("Connecting to the Pi", systemImage: "antenna.radiowaves.left.and.right")
-        } description: {
-            Text("The first reading arrives in a few seconds.")
-        }
+        EmptyState("Connecting to the Pi", symbol: "antenna.radiowaves.left.and.right",
+                   message: "The first reading arrives in a few seconds.")
     }
 }
 
@@ -374,7 +364,7 @@ struct StatusRow: View {
     }
 }
 
-/// An SF Symbol on a soft indigo tile (devices, services, map nodes).
+/// An SF Symbol on a soft accent tile (devices, services, map nodes).
 struct IconTile: View {
     var symbol: String
     var size: CGFloat = 36
@@ -392,7 +382,7 @@ struct IconTile: View {
 }
 
 // MARK: - Forms
-// The app's own form pieces: inputs are soft wells with an indigo ring while focused,
+// The app's own form pieces: inputs are soft wells with an accent ring while focused,
 // labels sit above them, hints below. Used by the install sheet.
 
 /// A label above any input, with an optional hint below it.
@@ -459,7 +449,7 @@ struct CodeField: View {
 }
 
 extension View {
-    /// The input look: a well with a hairline, and an indigo ring while focused.
+    /// The input look: a well with a hairline, and an accent ring while focused.
     func inputWell(focused: Bool) -> some View {
         background(Theme.well, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
@@ -485,7 +475,7 @@ struct PillPicker<Value: Hashable>: View {
                         .shadow(color: .black.opacity(on ? 0.08 : 0), radius: 1.5, y: 0.5)
                         .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.pressable)
             }
         }
         .padding(3)
@@ -533,24 +523,34 @@ struct WellButtonStyle: ButtonStyle {
     }
 }
 
-/// The main action: an indigo capsule. `.secondary` is the quiet one beside it (Cancel).
+/// The main action: an accent capsule. The quiet one sits beside it (Cancel), and the red one
+/// is for actions that remove things. `small` fits card headers and rows.
 struct ActionButtonStyle: ButtonStyle {
     var prominent = true
+    var fill: Color = Theme.accentFill
+    var small = false
+    @State private var hovering = false
     @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 13, weight: .semibold))
-            .padding(.horizontal, 16).padding(.vertical, 7)
+            .font(.system(size: small ? 12 : 13, weight: .semibold))
+            .padding(.horizontal, small ? 11 : 16).padding(.vertical, small ? 4 : 7)
             .foregroundStyle(prominent ? Color.white : Color.primary)
-            .background(prominent ? AnyShapeStyle(Theme.accentFill) : AnyShapeStyle(Theme.well), in: Capsule())
+            .background(prominent ? AnyShapeStyle(fill) : AnyShapeStyle(Theme.well), in: Capsule())
+            .overlay(Capsule().fill(!prominent && hovering && enabled ? Theme.hover : .clear))
             .overlay(Capsule().strokeBorder(prominent ? .clear : Theme.hairline))
+            .brightness(prominent && hovering && enabled ? 0.04 : 0)
             .opacity(!enabled ? 0.45 : configuration.isPressed ? 0.8 : 1)
             .contentShape(Capsule())
+            .onHover { hovering = $0 }
     }
 }
 
 extension ButtonStyle where Self == ActionButtonStyle {
     static var action: ActionButtonStyle { ActionButtonStyle() }
     static var quietAction: ActionButtonStyle { ActionButtonStyle(prominent: false) }
+    static var destructiveAction: ActionButtonStyle { ActionButtonStyle(fill: Theme.critical) }
+    static var smallAction: ActionButtonStyle { ActionButtonStyle(small: true) }
+    static var smallQuietAction: ActionButtonStyle { ActionButtonStyle(prominent: false, small: true) }
 }

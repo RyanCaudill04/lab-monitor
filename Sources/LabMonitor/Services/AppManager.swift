@@ -70,14 +70,35 @@ final class AppManager {
         await run(id, "Removing…", command)
     }
 
+    /// Moves an item from a movable folder to the same folder on another drive.
+    /// Across drives `mv` copies, then deletes the original, so a failure leaves the original in place.
+    /// Marking the usage file old makes the next poll measure again.
+    func move(_ item: Storage.Item, to target: Storage.MovableFolder.Location) async {
+        await run(item.path, "Moving…", Self.moveCommand(item, to: target), timeout: 6 * 3600)   // big folders on slow drives
+    }
+
+    nonisolated static func moveCommand(_ item: Storage.Item, to target: Storage.MovableFolder.Location) -> String {
+        let mountCheck = target.mount == "/" ? "" : """
+            mountpoint -q \(shellQuote(target.mount)) || { echo \(shellQuote("Nothing is mounted at \(target.mount).")) >&2; exit 1; }
+
+            """
+        return """
+            set -e
+            \(mountCheck)[ ! -e \(shellQuote(target.path + "/" + item.name)) ] || { echo \(shellQuote("\(item.name) already exists in \(target.path).")) >&2; exit 1; }
+            mkdir -p \(shellQuote(target.path))
+            mv \(shellQuote(item.path)) \(shellQuote(target.path))/ 1>&2
+            touch -d @0 "$HOME/.cache/lab-monitor/usage.json" 2>/dev/null || true
+            """
+    }
+
     private func folder(_ id: String) -> String { "\"$HOME/lab-apps/\"\(shellQuote(id))" }
 
     /// Commands send their output to stderr, so a failure's message carries it.
-    private func run(_ key: String, _ label: String, _ command: String) async {
+    private func run(_ key: String, _ label: String, _ command: String, timeout: TimeInterval = 1800) async {
         busy[key] = label
         defer { busy[key] = nil }
         do {
-            _ = try await monitor.ssh.run(command, timeout: 1800)   // image pulls can be slow
+            _ = try await monitor.ssh.run(command, timeout: timeout)   // image pulls can be slow
         } catch {
             notice = Notice(title: "That didn't work", message: redactSecrets(error.localizedDescription))
         }

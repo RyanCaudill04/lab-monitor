@@ -40,11 +40,8 @@ struct CloudflareView: View {
             if series.allSatisfy({ $0.1.count < 2 }) {
                 Text("Collecting. Rates need two readings.").foregroundStyle(.secondary).frame(height: 150)
             } else if !anyTraffic {
-                ContentUnavailableView {
-                    Label("No requests in this window", systemImage: "moon.zzz")
-                } description: {
-                    Text("Traffic through your tunnels will chart here as it arrives.")
-                }
+                EmptyState("No requests in this window", symbol: "moon.zzz",
+                           message: "Traffic through your tunnels will chart here as it arrives.")
                 .frame(height: 150)
             } else {
                 Chart {
@@ -66,10 +63,14 @@ struct CloudflareView: View {
 
     private var publicEndpoints: some View {
         Card("Your sites", subtitle: "checked from this Mac every minute",
-             trailing: AnyView(Button {
-                 checking = true
-                 Task { await monitor.runPublicChecks(force: true); checking = false }
-             } label: { Label("Check now", systemImage: "arrow.clockwise") }.controlSize(.small).disabled(checking))) {
+             trailing: AnyView(HStack(spacing: 8) {
+                 if checking { Spinner(size: 12) }
+                 Button {
+                     checking = true
+                     Task { await monitor.runPublicChecks(force: true); checking = false }
+                 } label: { Label("Check now", systemImage: "arrow.clockwise") }
+                 .buttonStyle(.smallQuietAction).disabled(checking)
+             })) {
             if monitor.publicChecks.isEmpty {
                 Text("Add your public URLs in Settings to check them through Cloudflare.").foregroundStyle(.secondary)
             }
@@ -138,7 +139,7 @@ struct TunnelCard: View {
                     FixCommand(command: "sudo systemctl disable --now cloudflared")
                 }
                 if !tunnel.recentIssues.isEmpty {
-                    DisclosureGroup("Recent warnings (\(tunnel.recentIssues.count))", isExpanded: $showIssues) {
+                    Disclosure("Recent warnings (\(tunnel.recentIssues.count))", isExpanded: $showIssues) {
                         VStack(alignment: .leading, spacing: 4) {
                             ForEach(Array(tunnel.recentIssues.reversed().enumerated()), id: \.offset) {
                                 Text($0.element).font(.caption2.monospaced()).textSelection(.enabled)
