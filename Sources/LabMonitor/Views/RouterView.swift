@@ -4,6 +4,7 @@ import Charts
 /// Direction C's router-first screen, in direction A's window.
 struct RouterView: View {
     @Environment(Monitor.self) private var monitor
+    @Environment(AppSettings.self) private var settings
     @State private var flowFilter = ""
 
     /// "PS5" (or whatever you named it) instead of a bare IP.
@@ -29,8 +30,8 @@ struct RouterView: View {
                 }
             }
         } else {
-            ContentUnavailableView("No router container", systemImage: "wifi.router",
-                                   description: Text("Lab Monitor looks for a container named pi-router."))
+            EmptyState("No router container", symbol: "wifi.router",
+                       message: "Lab Monitor looks for a container named pi-router.")
         }
     }
 
@@ -103,7 +104,7 @@ struct RouterView: View {
             }
             VStack(alignment: .leading, spacing: 4) {
                 Sparkline(samples: monitor.history[Metric.wanPing]).frame(height: 34)
-                Text("Ping to \(s.wan.internet.target) over the last hour").font(.caption).foregroundStyle(.secondary)
+                Text("Ping to \(s.wan.internet.target), \(settings.chartWindowLabel.lowercased())").font(.caption).foregroundStyle(.secondary)
             }
         }
     }
@@ -114,20 +115,18 @@ struct RouterView: View {
             flowFilter.isEmpty || $0.destination.contains(flowFilter) || $0.service.localizedCaseInsensitiveContains(flowFilter)
         }
         return Card("Connections", subtitle: "\(r.flows.count) from the LAN",
-                    trailing: AnyView(TextField("Filter", text: $flowFilter).textFieldStyle(.roundedBorder).frame(width: 150))) {
-            Table(list) {
-                TableColumn("Destination") { Text($0.destination).font(Theme.mono).textSelection(.enabled) }
-                TableColumn("Service") { Text($0.service) }.width(110)
-                TableColumn("State") { f in
+                    trailing: AnyView(SearchField(text: $flowFilter).frame(width: 170))) {
+            LabTable(list, columns: [
+                LabColumn("Destination") { Text($0.destination).font(Theme.mono).textSelection(.enabled) },
+                LabColumn("Service", width: 110) { Text($0.service) },
+                LabColumn("State", width: 120) { f in
                     HStack(spacing: 5) {
                         StatusDot(level: f.state == "ESTABLISHED" ? .ok : .off, size: 6)
                         Text(f.state.map { $0.replacingOccurrences(of: "_", with: " ").capitalized } ?? f.proto.uppercased())
                     }
-                }.width(120)
-                TableColumn("Device") { f in Text(deviceName(f.src)).foregroundStyle(.secondary) }.width(120)
-            }
-            .alternatingRowBackgrounds(.disabled)
-            .frame(height: CGFloat(min(max(list.count, 1), 8)) * 26 + 34)
+                },
+                LabColumn("Device", width: 120) { f in Text(deviceName(f.src)).foregroundStyle(.secondary) },
+            ])
         }
     }
 

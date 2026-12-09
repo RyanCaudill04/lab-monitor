@@ -98,7 +98,7 @@ struct AddMediaSheet: View {
                     Spacer()
                     Text(sizes[url].map { Fmt.bytes($0) } ?? "…").font(.caption).foregroundStyle(.secondary).monospacedDigit()
                     Button { items.removeAll { $0 == url } } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }
-                        .buttonStyle(.plain).help("Remove")
+                        .buttonStyle(.pressable).help("Remove")
                 }
                 .font(Theme.label)
                 .padding(.horizontal, 12).padding(.vertical, 8)
@@ -162,7 +162,7 @@ struct AddMediaSheet: View {
     private var footer: some View {
         HStack(spacing: 10) {
             if working && mode == .torrent {
-                ProgressView().controlSize(.small)
+                Spinner(size: 12)
                 Text("Adding…").font(Theme.label).foregroundStyle(.secondary)
             } else if let hint {
                 Text(hint).font(Theme.label).foregroundStyle(.secondary).lineLimit(1)

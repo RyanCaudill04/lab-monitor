@@ -5,7 +5,7 @@ import Charts
 ///
 /// Structure follows calm desktop apps like Claude's: the sidebar sits on the
 /// window frame, content lives on one rounded canvas, and sections are soft
-/// borderless wells. Indigo (from the app icon) is the only accent.
+/// borderless wells. Tomato red is the only accent.
 /// Status colours always ship with an icon + word, never colour alone.
 enum Theme {
     // MARK: Surfaces
@@ -25,10 +25,10 @@ enum Theme {
     static let radius: CGFloat = 14
 
     // MARK: Brand
-    static let accent = dynamic(light: 0x5B4BE0, dark: 0x9087F0)
+    static let accent = dynamic(light: 0xD13438, dark: 0xF2706F)
     /// Fills behind white text (primary buttons): deep enough for 4.5:1 contrast in both modes.
-    static let accentFill = dynamic(light: 0x5B4BE0, dark: 0x6B5CE8)
-    static let accentSoft = dynamicAlpha(light: (0x5B4BE0, 0.10), dark: (0x9087F0, 0.16))
+    static let accentFill = dynamic(light: 0xD13438, dark: 0xD13438)
+    static let accentSoft = dynamicAlpha(light: (0xD13438, 0.10), dark: (0xF2706F, 0.16))
 
     // MARK: Status (fixed, never themed)
     static let good = Color(hex: 0x0CA30C)
@@ -82,19 +82,22 @@ extension Color {
 
 // MARK: - Chart styling
 
-/// Solid hairline grid, quiet axis labels, HH:mm times. Applied to every time chart.
+/// Solid hairline grid, quiet axis labels, times that suit the window, and an x-axis that
+/// always spans the whole chart window in real clock time. Applied to every time chart.
 struct BenchTimeAxes: ViewModifier {
+    @Environment(AppSettings.self) private var settings
     var yFormat: (Double) -> String
 
     func body(content: Content) -> some View {
         content
+            .chartXScale(domain: settings.chartDomain())
             .chartXAxis {
                 AxisMarks(values: .automatic(desiredCount: 4)) { value in
                     AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5)).foregroundStyle(Theme.grid)
                     AxisValueLabel {
                         if let d = value.as(Date.self) {
                             // Explicit Color: .secondary would inherit the series colour inside a chart.
-                            Text(Fmt.clock.string(from: d)).font(.caption2).foregroundStyle(Color.secondary)
+                            Text(Fmt.axisTime(window: settings.chartWindow).string(from: d)).font(.caption2).foregroundStyle(Color.secondary)
                         }
                     }
                 }

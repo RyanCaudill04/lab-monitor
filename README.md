@@ -22,7 +22,7 @@ The snapshot mode renders each screen inside the app with live data, so you can 
 ## Design
 
 The visual system lives in `Views/Theme.swift`:
-- **Look:** a quiet "bench instrument" style, with the indigo accent from the app icon on cool grey surfaces.
+- **Look:** a quiet "bench instrument" style, with a tomato-red accent on cool grey surfaces.
 - **Status colours** always come with an icon and a word, never colour alone.
 - **Chart series** use a colour-blind-checked order: blue, orange, aqua.
 - **Monospace** is only for machine identifiers (IPs, MACs, image tags, commands).
@@ -49,6 +49,7 @@ You don't need anything on the Pi beyond SSH: the app uses a `Host raspberrypi` 
 ```
 
 - **`Sources/LabMonitor/Resources/collector.py`**: the code that runs on the Pi each poll. It's streamed over SSH on every poll, so updating the app updates the collector, and it prints one JSON snapshot. It **never** outputs container environment variables or command lines (your API keys and tunnel tokens live there), and it scrubs token-shaped strings from log lines. Its parsers are plain functions with tests in `Tests/collector`. `installer.py` is streamed the same way, only when you install an app.
+- **`Sources/LabMonitor/Resources/recorder.py`**: the one thing that stays on the Pi, so charts cover the last hour, day, week or month even while the app is closed (Settings › Charts picks the window). The app installs it into `~/.local/share/lab-monitor` with a copy of `collector.py`, and reinstalls it whenever either script or its settings change. A user crontab line starts it every minute (it exits if one is already running), so it needs no root and comes back after a reboot. It reads the charted numbers every 10 s and saves one average a minute to `history.db` (SQLite), keeping 30 days. `PiRecorder.swift` fetches the window from it, and `History.merged` adds this session's newest readings on the end.
 - **`Model/`**: data and the maths on it, with no I/O.
   - `Snapshot.swift`: `Decodable` structs that mirror the JSON, plus shared queries such as `containersByProject`, `tunnel(for:)` and `Router.flows(from:)`. It checks the format version (`expectedSchema` must match the collector's `SCHEMA`).
   - `RateTracker.swift`: turns counters into CPU %, bytes/s and requests/min, and keeps chart history. Late snapshots are ignored.
@@ -67,7 +68,7 @@ Configuration lives in two places, each describing the machine it's about:
 
 | Where | What | How to change it |
 |---|---|---|
-| **Settings** in the app (this Mac) | SSH host, poll interval, router container (`pi-router`), ping target, public sites, which alerts are on and their thresholds, device names | Settings window |
+| **Settings** in the app (this Mac) | SSH host, poll interval, router container (`pi-router`), ping target, public sites, which alerts are on and their thresholds, folders that can move between drives, device names | Settings window |
 | **`~/.config/lab-monitor/services.toml`** on the Pi (optional) | Apps: names, web port, health checks, tunnel, auto-updater, and a `[service.minecraft]` section for Minecraft extras | Copy `pi/services.example.toml`, edit it, then deploy it (below) |
 
 Every Docker Compose project shows up as a generic app even without the file. The file only adds detail. If it has a mistake, the app says so on the Apps screen and falls back to auto-discovery.
@@ -88,6 +89,7 @@ ssh raspberrypi 'mkdir -p ~/.config/lab-monitor' && scp pi/services.toml raspber
 | Cloudflare | each tunnel's edge connections and locations, requests/min, response codes, reconnects, version vs. latest, recent warnings; public endpoint checks through Cloudflare; traffic-spike and 5xx alerts (from the `pi-watchdog` plan) |
 | Apps | Every app as a tile; click one to open its web interface. Install a preset (Vaultwarden, Jellyfin, Transmission) or any app from a download URL and setup commands, then update, start / stop or uninstall it. Minecraft (lazymc awake/sleeping, players, backups), health checks and auto-updaters |
 | System | CPU/temp/memory charts, per-core load, clocks, fan, throttling, interfaces |
+| Storage | every drive and how full each partition is; what's using the space (your folders, other drives' folders, Docker); the contents of folders you choose, which move between drives |
 | Usage | Containers ranked by CPU (share of the whole Pi), memory, disk or network, plus the top five over the last hour. Containers can also be sorted by these on the Containers screen |
 | Logs | any container, or the `cloudflared` systemd journal, with filter + follow |
 | Terminal | SSH tabs to the Pi, built on [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm). Tabs stay open while you use other screens, and reuse the app's SSH connection |
@@ -127,6 +129,20 @@ Apps you run yourself get a tile too. Give one a web interface with `web = <port
 
 - **App icon:** `Assets/AppIcon.svg` ("Stack & Tunnel"). `build-app.sh` renders it to every size with `scripts/render-icon.swift` and packs `AppIcon.icns` with `iconutil`, so editing the SVG and rebuilding is all it takes.
 - **Menu bar:** `Views/MenuBarIcon.swift` draws the same shape as an 18 pt template image, so macOS tints it for light and dark menu bars. It has three states: normal, a dot when there's a warning or critical alert, and dimmed with a slash when the Pi can't be reached.
+
+## Storage and extra drives
+
+The Storage page needs no setup. It shows every drive and partition, and what's using each one: the folders in your home folder, the folders at the top of any other drive, and Docker's images, containers, volumes and build cache. Adding up folder sizes takes a while, so the collector does it in a background process at most every 10 minutes and saves the result in `~/.cache/lab-monitor/usage.json`; polls only read that file.
+
+**Adding a drive.** `pi/setup-storage-drive.sh` **erases** a drive (a USB drive, or the microSD card once the Pi boots from an SSD), makes one ext4 partition and mounts it where you say on every boot, owned by you. The fstab entry uses `nofail`, so the Pi still boots without the drive. It refuses the drive the system runs from and asks you to type `erase` first.
+
+```sh
+scp pi/setup-storage-drive.sh raspberrypi: && ssh -t raspberrypi 'sudo sh setup-storage-drive.sh /dev/sda /mnt/data'
+```
+
+If `/etc/fstab` lists a drive that isn't mounted, a "Drive not mounted" alert says so.
+
+**Moving things between drives.** List folders in **Settings › General › Storage**, e.g. `~/media/Movies`. The Storage page shows what's inside each, and **Move to** sends an item to the same folder on another drive. A folder in your home folder keeps its path below home there (`~/media/Movies` → `/mnt/data/media/Movies`); any other folder keeps its path below its drive. If an app reads the folder (a media server, say), give it the other drive's copy too, e.g. as a second library folder.
 
 ## The `pi/pi-router` folder
 

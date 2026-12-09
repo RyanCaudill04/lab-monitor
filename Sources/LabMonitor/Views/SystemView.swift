@@ -3,6 +3,7 @@ import Charts
 
 struct SystemView: View {
     @Environment(Monitor.self) private var monitor
+    var go: (NavSection) -> Void
 
     var body: some View {
         if let s = monitor.snapshot {
@@ -76,11 +77,31 @@ struct SystemView: View {
                     Stat(label: "Swap", value: "\(Fmt.bytes((h.swapTotal ?? 0) - (h.swapFree ?? 0))) / \(Fmt.bytes(h.swapTotal))")
                 }
                 GridRow {
-                    Stat(label: "NVMe", value: "\(Fmt.bytes(h.diskUsed)) / \(Fmt.bytes(h.diskTotal))")
+                    Button { go(.storage) } label: {
+                        Stat(label: "Storage", value: storageValue(h), detail: storageDetail)
+                    }
+                    .buttonStyle(.pressable)
+                    .help("Open Storage")
                     Stat(label: "Container memory", value: h.memoryCgroup ? "tracked" : "not tracked", detail: h.memoryCgroup ? nil : "cgroup off")
                 }
             }
         }
+    }
+
+    /// Used and free on the system drive, as df counts them.
+    private func storageValue(_ h: PiHost) -> String {
+        let root = monitor.snapshot?.storage.drives.flatMap(\.partitions).first { $0.mountpoint == "/" }
+        guard let used = root?.used, let free = root?.fsAvail else { return "\(Fmt.bytes(h.diskFree)) free" }
+        return "\(Fmt.bytes(used)) used · \(Fmt.bytes(free)) free"
+    }
+
+    /// "SD card 4 GB used" for the other mounted drives, then a link hint.
+    private var storageDetail: String {
+        let others = (monitor.snapshot?.storage.drives ?? []).filter { !$0.holds("/") }.compactMap { d -> String? in
+            guard let p = d.partitions.max(by: { ($0.fsSize ?? 0) < ($1.fsSize ?? 0) }), let used = p.used else { return nil }
+            return "\(d.kind) \(Fmt.bytes(used)) used"
+        }
+        return (others + ["details ›"]).joined(separator: " · ")
     }
 
     private func power(_ h: PiHost) -> some View {
@@ -105,18 +126,17 @@ struct SystemView: View {
 
     private func interfaces(_ s: Snapshot) -> some View {
         Card("Network interfaces") {
-            Table(s.interfaces) {
-                TableColumn("Name") { i in HStack { StatusDot(level: i.carrier ? .ok : .off); Text(i.name).monospaced() } }.width(90)
-                TableColumn("Address") { Text($0.addrs.joined(separator: ", ")).monospaced() }
-                TableColumn("Link") { Text($0.speedMbps.map { "\($0) Mb/s" } ?? $0.state) }.width(90)
-                TableColumn("Now ↓ / ↑") { i in
+            LabTable(s.interfaces, columns: [
+                LabColumn("Name", width: 90) { i in HStack(spacing: 6) { StatusDot(level: i.carrier ? .ok : .off); Text(i.name).monospaced() } },
+                LabColumn("Address") { Text($0.addrs.joined(separator: ", ")).monospaced() },
+                LabColumn("Link", width: 90) { Text($0.speedMbps.map { "\($0) Mb/s" } ?? $0.state) },
+                LabColumn("Now ↓ / ↑", width: 170) { i in
                     let r = monitor.rates[i.name]
                     Text("\(Fmt.rate(r?.rx)) / \(Fmt.rate(r?.tx))").monospaced()
-                }.width(170)
-                TableColumn("Total ↓ / ↑") { Text("\(Fmt.bytes($0.rxBytes)) / \(Fmt.bytes($0.txBytes))").monospaced() }.width(170)
-                TableColumn("MAC") { Text($0.mac).monospaced().foregroundStyle(.secondary) }.width(140)
-            }
-            .frame(height: 120)
+                },
+                LabColumn("Total ↓ / ↑", width: 170) { Text("\(Fmt.bytes($0.rxBytes)) / \(Fmt.bytes($0.txBytes))").monospaced() },
+                LabColumn("MAC", width: 140) { Text($0.mac).monospaced().foregroundStyle(.secondary) },
+            ])
         }
     }
 }

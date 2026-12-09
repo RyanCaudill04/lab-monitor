@@ -84,7 +84,7 @@ struct InstallSheet: View {
         let problem = draft?.problem(taken: taken)
         return HStack(spacing: 10) {
             if installing {
-                ProgressView().controlSize(.small)
+                Spinner(size: 12)
                 Text("Installing… this can take a few minutes").font(Theme.label).foregroundStyle(.secondary)
             } else if let problem {
                 Image(systemName: "info.circle").foregroundStyle(.secondary)
@@ -214,7 +214,7 @@ struct InstallSheet: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.pressable)
 
             if showCommands {
                 if !all {

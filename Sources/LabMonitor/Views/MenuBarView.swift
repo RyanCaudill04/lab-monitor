@@ -33,18 +33,19 @@ struct MenuBarView: View {
             } else {
                 Text(monitor.connectionSummary).foregroundStyle(.secondary).padding(.vertical, 20)
             }
-            Divider()
-            HStack {
+            Hairline()
+            HStack(spacing: 8) {
                 Button("Open Lab Monitor") {
                     openWindow(id: "main")
                     NSApp.activate(ignoringOtherApps: true)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.action)
                 Button { monitor.refreshNow() } label: { Image(systemName: "arrow.clockwise") }
+                    .buttonStyle(.icon)
                     .help("Refresh now")
                     .accessibilityLabel("Refresh now")
                 Spacer()
-                Button("Quit") { NSApp.terminate(nil) }
+                Button("Quit") { NSApp.terminate(nil) }.buttonStyle(.smallQuietAction)
             }
         }
         .font(.callout)
@@ -64,7 +65,7 @@ struct MenuBarView: View {
             }
             Spacer()
             SettingsLink { Image(systemName: "gearshape") }
-                .buttonStyle(.borderless)
+                .buttonStyle(.icon)
                 .accessibilityLabel("Settings")
         }
     }

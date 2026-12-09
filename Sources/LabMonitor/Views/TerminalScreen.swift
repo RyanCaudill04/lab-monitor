@@ -10,6 +10,7 @@ struct TerminalScreen: View {
         VStack(alignment: .leading, spacing: 0) {
             PageHeader(title: "Terminal", subtitle: "ssh \(settings.sshHost)") {
                 Button { store.open(host: settings.sshHost) } label: { Label("New tab", systemImage: "plus") }
+                    .buttonStyle(.smallQuietAction)
                     .keyboardShortcut("t")
                     .help("New SSH tab (⌘T)")
             }
@@ -18,12 +19,9 @@ struct TerminalScreen: View {
                 if let session = store.selected {
                     TerminalPane(session: session).id(session.id)
                 } else {
-                    ContentUnavailableView {
-                        Label("No open sessions", systemImage: "terminal")
-                    } actions: {
-                        Button("Connect to \(settings.sshHost)") { store.open(host: settings.sshHost) }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    EmptyState("No open sessions", symbol: "terminal",
+                               actionTitle: "Connect to \(settings.sshHost)") { store.open(host: settings.sshHost) }
+                    .environment(\.colorScheme, .dark)
                 }
             }
             .background(Color(nsColor: NSColor(hex: 0x1C1C1F)), in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
@@ -62,10 +60,9 @@ private struct TerminalTab: View {
                     Text(session.title).lineLimit(1).frame(maxWidth: 180, alignment: .leading)
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.pressable)
             Button(action: close) { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
+                .buttonStyle(.icon(size: 18))
                 .help("Close tab")
                 .accessibilityLabel("Close \(session.title)")
         }
@@ -89,10 +86,14 @@ private struct TerminalPane: View {
                     HStack(spacing: 12) {
                         Text(session.exitCode.map { "Session ended (exit \($0))." } ?? "Session ended.")
                         Button("Reconnect") { session.start() }
+                            .buttonStyle(.smallAction)
                             .keyboardShortcut(.defaultAction)
                     }
-                    .padding(.horizontal, 14).padding(.vertical, 10)
-                    .background(.regularMaterial, in: Capsule())
+                    .font(Theme.label)
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .background(Theme.panel, in: Capsule())
+                    .overlay(Capsule().strokeBorder(Theme.hairline))
+                    .shadow(color: .black.opacity(0.2), radius: 10, y: 4)
                     .padding(16)
                 }
             }

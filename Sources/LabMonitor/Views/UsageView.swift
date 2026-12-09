@@ -5,6 +5,7 @@ import Charts
 /// The four tiles are the picker: each shows a total and its biggest user.
 struct UsageView: View {
     @Environment(Monitor.self) private var monitor
+    @Environment(AppSettings.self) private var settings
     @State private var metric = UsageMetric.cpu
 
     var body: some View {
@@ -19,7 +20,7 @@ struct UsageView: View {
                     UsageTile(metric: m, entries: all, selected: m == metric) { metric = m }
                 }
             }
-            Card("Last hour", subtitle: top.isEmpty ? nil : "Top \(top.count) by \(label(metric))") {
+            Card(settings.chartWindowLabel, subtitle: top.isEmpty ? nil : "Top \(top.count) by \(label(metric))") {
                 TopChart(names: top.map(\.container.name), metric: metric)
             }
             Card("Ranking", subtitle: note) {
@@ -72,7 +73,7 @@ private struct UsageTile: View {
                 .strokeBorder(selected ? Theme.accent : .clear, lineWidth: 2))
             .contentShape(RoundedRectangle(cornerRadius: Theme.radius))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pressable)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityHint("Ranks containers by \(metric.rawValue.lowercased())")
     }
@@ -104,7 +105,7 @@ private struct RankingList: View {
             }
             ForEach(busy) { row($0, peak: peak) }
             if !quiet.isEmpty {
-                DisclosureGroup(isExpanded: $showQuiet) {
+                Disclosure(isExpanded: $showQuiet) {
                     VStack(spacing: 0) { ForEach(quiet) { row($0, peak: peak) } }
                 } label: {
                     Text("\(Fmt.count(quiet.count, "more container")) using little or nothing")
@@ -142,7 +143,7 @@ private struct RankingList: View {
 
 // MARK: - Chart
 
-/// The busiest containers over the last hour, colours matching the ranking dots.
+/// The busiest containers over the chart window, colours matching the ranking dots.
 private struct TopChart: View {
     @Environment(Monitor.self) private var monitor
     var names: [String]

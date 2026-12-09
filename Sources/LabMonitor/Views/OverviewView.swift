@@ -8,7 +8,7 @@ struct OverviewView: View {
         if let s = monitor.snapshot {
             Page(title: "Overview", subtitle: subtitle(s)) {
                 readouts(s)
-                Card("Network", trailing: AnyView(Button("Router details") { go(.router) }.buttonStyle(.link))) {
+                Card("Network", trailing: AnyView(Button("Router details") { go(.router) }.buttonStyle(.textLink))) {
                     NetworkMap(snapshot: s)
                 }
                 HStack(alignment: .top, spacing: 14) {
@@ -64,7 +64,7 @@ struct OverviewView: View {
     private var attention: some View {
         let problems = monitor.problems
         let notes = monitor.alerts.count - problems.count
-        return Card("Attention", trailing: AnyView(Button("All alerts") { go(.alerts) }.buttonStyle(.link))) {
+        return Card("Attention", trailing: AnyView(Button("All alerts") { go(.alerts) }.buttonStyle(.textLink))) {
             if problems.isEmpty {
                 Label("Nothing needs you right now", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(Theme.good)
@@ -74,7 +74,7 @@ struct OverviewView: View {
             }
             if notes > 0 {
                 Button("\(Fmt.count(notes, "note")), such as available updates") { go(.alerts) }
-                    .buttonStyle(.link)
+                    .buttonStyle(.textLink)
             }
         }
     }
@@ -112,7 +112,7 @@ struct OverviewView: View {
                     Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.pressable)
             content()
         }
     }
