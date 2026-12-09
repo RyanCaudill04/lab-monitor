@@ -3,8 +3,8 @@
        macOS icon grid: 824x824 rounded tile centred in a 1024 canvas, room for the shadow. -->
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#5B4BE0"/>
-      <stop offset="1" stop-color="#1E1B4B"/>
+      <stop offset="0" stop-color="#D13438"/>
+      <stop offset="1" stop-color="#4A1214"/>
     </linearGradient>
     <filter id="shadow" x="-10%" y="-10%" width="120%" height="125%">
       <feDropShadow dx="0" dy="14" stdDeviation="18" flood-color="#000" flood-opacity="0.28"/>
@@ -12,18 +12,18 @@
   </defs>
   <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)" filter="url(#shadow)"/>
   <!-- tunnel -->
-  <path d="M232 790V530A280 280 0 0 1 792 530V790" fill="none" stroke="#A5B4FC" stroke-width="48" stroke-linecap="round"/>
+  <path d="M232 790V530A280 280 0 0 1 792 530V790" fill="none" stroke="#F7B2AC" stroke-width="48" stroke-linecap="round"/>
   <!-- container stack -->
-  <rect x="342" y="430" width="340" height="96" rx="24" fill="#EEF2FF"/>
-  <rect x="342" y="546" width="340" height="96" rx="24" fill="#EEF2FF"/>
-  <rect x="342" y="662" width="340" height="96" rx="24" fill="#EEF2FF"/>
+  <rect x="342" y="430" width="340" height="96" rx="24" fill="#FFF1EF"/>
+  <rect x="342" y="546" width="340" height="96" rx="24" fill="#FFF1EF"/>
+  <rect x="342" y="662" width="340" height="96" rx="24" fill="#FFF1EF"/>
   <!-- status lights -->
   <g fill="#34D399">
     <circle cx="394" cy="478" r="16"/>
     <circle cx="394" cy="594" r="16"/>
     <circle cx="394" cy="710" r="16"/>
   </g>
-  <g stroke="#A5B4FC" stroke-width="14" stroke-linecap="round">
+  <g stroke="#F7B2AC" stroke-width="14" stroke-linecap="round">
     <path d="M560 478H636M560 594H636M560 710H636"/>
   </g>
 </svg>
