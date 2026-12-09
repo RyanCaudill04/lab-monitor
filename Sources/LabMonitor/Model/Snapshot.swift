@@ -12,13 +12,14 @@ struct Snapshot: Decodable {
     let containers: [Container]
     let router: Router?
     let tunnels: [Tunnel]
+    let storage: Storage
     let services: [Service]
     let servicesConfig: ServicesConfig
     let collectorMs: Int
     let errors: [String]
 
     /// The collector output version this app understands (collector.py SCHEMA).
-    static let expectedSchema = 5
+    static let expectedSchema = 6
 
     var date: Date { Date(timeIntervalSince1970: t) }
 

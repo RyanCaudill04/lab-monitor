@@ -6,7 +6,7 @@ import Foundation
 enum SampleSnapshot {
     static let json = #"""
     {
-      "schema": 5, "t": 1796487000.0, "collector_ms": 2100, "errors": [],
+      "schema": 6, "t": 1796487000.0, "collector_ms": 2100, "errors": [],
       "host": {
         "hostname": "raspberrypi", "model": "Raspberry Pi 5 Model B Rev 1.1", "os": "Debian GNU/Linux 13 (trixie)",
         "kernel": "6.18.50+rpt-rpi-2712", "uptime_s": 400000.0, "load": [0.1, 0.05, 0.01],
@@ -44,6 +44,32 @@ enum SampleSnapshot {
         "rules": ["-A POSTROUTING -s 192.168.50.0/24 -o wlan0 -j MASQUERADE", "-A DOCKER-USER -i wlan0 -o eth0 -j ACCEPT", "-A DOCKER-USER -i eth0 -o wlan0 -j ACCEPT"],
         "dns_queries": [{"t": 1796486990.0, "type": "A", "name": "example.playstation.net", "client": "192.168.50.131"}],
         "dhcp_events": [{"t": 1796486000.0, "event": "DHCPACK", "ip": "192.168.50.131", "mac": "bc:33:29:00:00:01"}]
+      },
+      "storage": {
+        "drives": [
+          {"name": "nvme0n1", "path": "/dev/nvme0n1", "size": 512110190592, "model": "M.2 PCIe SSD", "transport": "nvme", "removable": false,
+           "partitions": [
+             {"name": "nvme0n1p1", "path": "/dev/nvme0n1p1", "size": 536870912, "fstype": "vfat", "label": "bootfs", "mountpoint": "/boot/firmware", "fs_size": 529498112, "fs_used": 92241920, "fs_avail": 437256192},
+             {"name": "nvme0n1p2", "path": "/dev/nvme0n1p2", "size": 511572262912, "fstype": "ext4", "label": "rootfs", "mountpoint": "/", "fs_size": 503569809408, "fs_used": 21000000000, "fs_avail": 460960759808}]},
+          {"name": "mmcblk0", "path": "/dev/mmcblk0", "size": 256355860480, "model": null, "transport": "mmc", "removable": false,
+           "partitions": [
+             {"name": "mmcblk0p1", "path": "/dev/mmcblk0p1", "size": 256354795520, "fstype": "ext4", "label": "data", "mountpoint": "/mnt/data", "fs_size": 251279532032, "fs_used": 400000000, "fs_avail": 238420000000}]}],
+        "movable": [
+          {"name": "~/media/Movies", "locations": [
+            {"mount": "/", "path": "/home/pi/media/Movies", "exists": true},
+            {"mount": "/mnt/data", "path": "/mnt/data/media/Movies", "exists": true}]}],
+        "usage": {"t": 1796486700.0, "movable": ["~/media/Movies"],
+          "places": [
+            {"name": "~/media", "path": "/home/pi/media", "mount": "/", "bytes": 12000000000},
+            {"name": "~/backups", "path": "/home/pi/backups", "mount": "/", "bytes": 3015511913},
+            {"name": "/mnt/data/media", "path": "/mnt/data/media", "mount": "/mnt/data", "bytes": 4000000000}],
+          "items": [
+            {"folder": "~/media/Movies", "name": "Big Film (2019)", "path": "/home/pi/media/Movies/Big Film (2019)", "mount": "/", "bytes": 12000000000},
+            {"folder": "~/media/Movies", "name": "Old Film", "path": "/mnt/data/media/Movies/Old Film", "mount": "/mnt/data", "bytes": 4000000000}],
+          "docker": [
+            {"type": "Images", "bytes": 3994000000, "reclaimable": 618400000},
+            {"type": "Build Cache", "bytes": 1110000000, "reclaimable": 1042000000}]},
+        "unmounted": []
       },
       "tunnels": [
         {"name": "cloudflared", "kind": "container", "project": null, "state": "running", "started_at": 1794875901.0,

@@ -43,3 +43,47 @@ final class LiveSnapshotTests: XCTestCase {
         XCTAssertEqual(monitor.history[Metric.temp].count, 1, "only the newest poll was applied")
     }
 }
+
+/// Moves a test folder from the system drive to another drive and back, with the app's own command.
+/// Opt-in: LABMON_LIVE=1 LABMON_MOUNT=/mnt/data swift test --filter LiveMoveTests
+final class LiveMoveTests: XCTestCase {
+    func testMoveBothWays() async throws {
+        let env = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(env["LABMON_LIVE"] == "1", "set LABMON_LIVE=1 to run against the Pi")
+        let mount = try XCTUnwrap(env["LABMON_MOUNT"], "set LABMON_MOUNT to a second drive's mount point")
+        let ssh = SSHClient(host: env["LABMON_HOST"] ?? "raspberrypi")
+        let home = try await ssh.runString("printf %s \"$HOME\"", timeout: 10)
+        let here = Storage.MovableFolder.Location(mount: "/", path: home + "/lab-monitor-move-test", exists: true)
+        let there = Storage.MovableFolder.Location(mount: mount, path: mount + "/lab-monitor-move-test", exists: false)
+        let name = "Item with a 'quote'"
+        func item(in loc: Storage.MovableFolder.Location) -> Storage.Item {
+            Storage.Item(folder: "~/lab-monitor-move-test", name: name, path: "\(loc.path)/\(name)", mount: loc.mount, bytes: 0)
+        }
+        func exists(_ path: String) async throws -> Bool {
+            try await ssh.runString("[ -e \(shellQuote(path)) ] && echo yes || echo no", timeout: 10).contains("yes")
+        }
+        _ = try await ssh.runString("mkdir -p \(shellQuote(here.path + "/" + name)) && head -c 1000000 /dev/urandom > \(shellQuote(here.path + "/" + name + "/data"))", timeout: 10)
+        defer { Task { _ = try? await ssh.runString("rm -rf \(shellQuote(here.path)) \(shellQuote(there.path))", timeout: 10) } }
+
+        _ = try await ssh.run(AppManager.moveCommand(item(in: here), to: there), timeout: 120)
+        let e1 = try await exists(there.path + "/" + name + "/data")
+        XCTAssertTrue(e1)
+        let e2 = try await exists(here.path + "/" + name)
+        XCTAssertFalse(e2)
+
+        _ = try await ssh.runString("mkdir -p \(shellQuote(here.path + "/" + name))", timeout: 10)
+        do {
+            _ = try await ssh.run(AppManager.moveCommand(item(in: there), to: here), timeout: 120)
+            XCTFail("should refuse to overwrite")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("already exists"), error.localizedDescription)
+        }
+        _ = try await ssh.runString("rmdir \(shellQuote(here.path + "/" + name))", timeout: 10)
+
+        _ = try await ssh.run(AppManager.moveCommand(item(in: there), to: here), timeout: 120)
+        let e3 = try await exists(here.path + "/" + name + "/data")
+        XCTAssertTrue(e3)
+        let e4 = try await exists(there.path + "/" + name)
+        XCTAssertFalse(e4)
+    }
+}

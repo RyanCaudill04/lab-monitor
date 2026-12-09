@@ -29,13 +29,17 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
 # ---------------------------------------------------------------- settings --
-SCHEMA = 5  # bump whenever the JSON shape changes; the app refuses a mismatch
+SCHEMA = 6  # bump whenever the JSON shape changes; the app refuses a mismatch
 DEFAULTS = {  # overridden by the app's settings argument
     "router_container": "pi-router",
     "ping_target": "1.1.1.1",
     "services_file": "~/.config/lab-monitor/services.toml",
     "apps_dir": "~/lab-apps",
+    # Storage page: folders whose contents can move between drives (Settings > Storage).
+    "movable_folders": [],
 }
+USAGE_CACHE = "~/.cache/lab-monitor/usage.json"
+USAGE_MAX_AGE = 600  # seconds; folder sizes are measured at most this often
 CONFIG = dict(DEFAULTS)
 CLOUDFLARED_PORTS = range(20241, 20246)  # cloudflared's default metrics ports
 
@@ -109,15 +113,32 @@ def cpu_times():
     return out
 
 
-def host():
-    # Raw CPU counters: the app diffs two polls to get CPU %, so the
-    # collector's own work (docker stats etc.) doesn't skew the number.
-    jiffies = cpu_times()
-
+def meminfo():
     mem = {}
     for ln in read("/proc/meminfo").splitlines():
         k, _, v = ln.partition(":")
         mem[k] = int(v.split()[0]) * 1024
+    return mem
+
+
+def host_counters():
+    """Just the numbers the history recorder needs, read straight from /proc and /sys."""
+    jiffies = cpu_times()
+    mem = meminfo()
+    return {
+        "cpu_jiffies": [list(j) for j in jiffies],
+        "cpu_count": max(len(jiffies) - 1, 1),
+        "temp_c": (to_int(read("/sys/class/thermal/thermal_zone0/temp"), 0) or 0) / 1000,
+        "mem_total": mem.get("MemTotal"),
+        "mem_available": mem.get("MemAvailable"),
+    }
+
+
+def host():
+    # Raw CPU counters: the app diffs two polls to get CPU %, so the
+    # collector's own work (docker stats etc.) doesn't skew the number.
+    jiffies = cpu_times()
+    mem = meminfo()
     st = os.statvfs("/")
     throttled = run(["vcgencmd", "get_throttled"])
     m = re.search(r"0x[0-9a-fA-F]+", throttled)
@@ -162,20 +183,30 @@ def interfaces():
             addrs[i["ifname"]] = [f'{a["local"]}/{a["prefixlen"]}' for a in i.get("addr_info", [])]
     except Exception:
         pass
-    for name in sorted(os.listdir("/sys/class/net")):
-        if name == "lo" or name.startswith(("veth", "br-", "docker")):
-            continue
-        base = f"/sys/class/net/{name}"
+    for i in interface_counters():
+        base = f"/sys/class/net/{i['name']}"
         out.append({
-            "name": name,
+            "name": i["name"],
             "state": read(f"{base}/operstate"),
             "carrier": read(f"{base}/carrier") == "1",
             "speed_mbps": to_int(read(f"{base}/speed")),
             "mac": read(f"{base}/address"),
-            "rx_bytes": to_int(read(f"{base}/statistics/rx_bytes"), 0),
-            "tx_bytes": to_int(read(f"{base}/statistics/tx_bytes"), 0),
-            "addrs": addrs.get(name, []),
+            "rx_bytes": i["rx_bytes"],
+            "tx_bytes": i["tx_bytes"],
+            "addrs": addrs.get(i["name"], []),
         })
+    return out
+
+
+def interface_counters():
+    """Byte counters of the Pi's real interfaces (no loopback or Docker bridges)."""
+    out = []
+    for name in sorted(os.listdir("/sys/class/net")):
+        if name == "lo" or name.startswith(("veth", "br-", "docker")):
+            continue
+        base = f"/sys/class/net/{name}/statistics"
+        out.append({"name": name, "rx_bytes": to_int(read(f"{base}/rx_bytes"), 0),
+                    "tx_bytes": to_int(read(f"{base}/tx_bytes"), 0)})
     return out
 
 
@@ -494,7 +525,11 @@ def tunnel_log_summary(lines):
             "recent_issues": recent[-8:], "latest_version": outdated}
 
 
-def cloudflare(ctrs):
+def tunnel_sources(ctrs):
+    """Every cloudflared on the Pi with its live metrics, but no logs.
+
+    The history recorder calls this every few seconds, so it stays cheap.
+    """
     tunnels = []
     cf = [c for c in ctrs if "cloudflare/cloudflared" in (c.get("image") or "")]
 
@@ -516,13 +551,11 @@ def cloudflare(ctrs):
         return None
 
     for c in cf:
-        logs = run(["docker", "logs", "--since", "24h", c["name"]], timeout=10, merge_stderr=True).splitlines()
         tunnels.append({
             "name": c["name"], "kind": "container", "project": c.get("project") or None,
             "state": c["state"], "started_at": c.get("started_at"),
             "token_in_args": c.get("token_in_args", False),
             "metrics": match(c.get("started_at")) if c["state"] == "running" else None,
-            **tunnel_log_summary(logs),
         })
 
     # cloudflared installed directly on the Pi as a systemd service
@@ -531,19 +564,30 @@ def cloudflare(ctrs):
     if props.get("LoadState") == "loaded":
         boot = time.time() - float(read("/proc/uptime", "0").split()[0])
         start = boot + to_int(props.get("ExecMainStartTimestampMonotonic"), 0) / 1e6
-        logs = run(["journalctl", "-u", "cloudflared", "--since", "-24h", "--no-pager", "-o", "cat"], timeout=10).splitlines()
         tunnels.append({
             "name": "cloudflared.service", "kind": "systemd", "project": None,
             "state": f'{props.get("ActiveState")} ({props.get("SubState")})', "started_at": start,
             "token_in_args": False,
             "metrics": match(start),
-            **tunnel_log_summary(logs),
         })
     # anything left over we couldn't attribute
     for e in endpoints:
         tunnels.append({"name": f"cloudflared @ {e['endpoint']}", "kind": "unknown", "project": None,
                         "state": "running", "started_at": e.get("process_start"), "token_in_args": False,
-                        "metrics": e, "registered_last_day": 0, "terminated_last_day": 0, "recent_issues": [], "latest_version": None})
+                        "metrics": e})
+    return tunnels
+
+
+def cloudflare(ctrs):
+    tunnels = tunnel_sources(ctrs)
+    for t in tunnels:
+        if t["kind"] == "container":
+            logs = run(["docker", "logs", "--since", "24h", t["name"]], timeout=10, merge_stderr=True).splitlines()
+        elif t["kind"] == "systemd":
+            logs = run(["journalctl", "-u", "cloudflared", "--since", "-24h", "--no-pager", "-o", "cat"], timeout=10).splitlines()
+        else:
+            logs = []
+        t.update(tunnel_log_summary(logs))
     return tunnels
 
 
@@ -762,11 +806,218 @@ def updater(container):
     return {"container": container, "last_activity": iso_to_epoch(ts), "last_line": scrub(msg)[:200]}
 
 
+# ----------------------------------------------------------------- storage --
+def drives():
+    """Whole disks (NVMe, SD card, USB) and their partitions, with space for mounted ones."""
+    try:
+        devs = json.loads(run(["lsblk", "-J", "-b", "-o",
+                               "NAME,PATH,SIZE,TYPE,FSTYPE,LABEL,MOUNTPOINT,MODEL,TRAN,RM,FSSIZE,FSUSED,FSAVAIL"]) or "{}")
+    except ValueError:
+        return []
+    out = []
+    for d in devs.get("blockdevices", []):
+        if d.get("type") != "disk" or d["name"].startswith("zram"):
+            continue  # loop and zram swap devices
+        out.append({
+            "name": d["name"], "path": d["path"], "size": d["size"],
+            "model": (d.get("model") or "").strip() or None,
+            "transport": d.get("tran"), "removable": bool(d.get("rm")),
+            "partitions": [{
+                "name": p["name"], "path": p["path"], "size": p["size"],
+                "fstype": p.get("fstype"), "label": p.get("label"), "mountpoint": p.get("mountpoint"),
+                # Used and free as df shows them; ext4 keeps ~5% for root, so they don't add up to the size.
+                "fs_size": p.get("fssize"), "fs_used": p.get("fsused"), "fs_avail": p.get("fsavail"),
+            } for p in d.get("children", []) if p.get("type") == "part"],
+        })
+    return out
+
+
+def mount_of(path):
+    """The mount point a path lives on, e.g. "/" or "/mnt/data". The path needn't exist."""
+    path = os.path.realpath(path)
+    while not os.path.ismount(path):
+        path = os.path.dirname(path)
+    return path
+
+
+def unmounted_fstab(fstab_text, mounted):
+    """Mount points /etc/fstab says to mount at boot that aren't mounted (e.g. an unplugged drive)."""
+    missing = []
+    for ln in fstab_text.splitlines():
+        f = ln.split()
+        if len(f) < 4 or f[0].startswith("#") or f[2] in ("swap", "proc", "tmpfs") or not f[1].startswith("/"):
+            continue
+        if "noauto" not in f[3].split(",") and f[1] not in mounted:
+            missing.append(f[1])
+    return missing
+
+
+def mounted_points():
+    return {ln.split()[1] for ln in read("/proc/mounts").splitlines() if len(ln.split()) > 1}
+
+
+def data_mounts(drives_list):
+    """Mount points that hold data: "/" and other partitions of 2 GB or more, not boot partitions."""
+    mounts = {"/"}
+    for d in drives_list:
+        for p in d["partitions"]:
+            m = p.get("mountpoint")
+            if m and (p.get("fs_size") or 0) >= 2_000_000_000 and not m.startswith("/boot"):
+                mounts.add(m)
+    return sorted(mounts)
+
+
+def movable_folders(drives_list):
+    """Each folder from Settings, and where it would be on every data drive. A folder under your
+    home folder keeps its path below home on other drives (~/media/Movies -> /mnt/data/media/Movies);
+    any other folder keeps its path below its own drive."""
+    home = os.path.expanduser("~")
+    mounts = data_mounts(drives_list)
+    out = []
+    for name in CONFIG["movable_folders"]:
+        base = os.path.abspath(os.path.expanduser(name))
+        own = mount_of(base)
+        under_home = base == home or base.startswith(home + os.sep)
+        rel = os.path.relpath(base, home if under_home else own)
+        locations = []
+        for m in mounts:
+            path = base if m == own else os.path.normpath(os.path.join(m, rel))
+            locations.append({"mount": m, "path": path, "exists": os.path.isdir(path)})
+        out.append({"name": name, "locations": locations})
+    return out
+
+
+def parse_docker_size(s):
+    """Docker's sizes ("3.994GB", "45.41kB", "0B (0%)") in bytes. Docker counts in 1000s."""
+    m = re.match(r"([\d.]+)\s*([kMGTP]?)B", s or "")
+    if not m:
+        return 0
+    return int(float(m.group(1)) * 1000 ** " kMGTP".index(m.group(2) or " "))
+
+
+def entries(path, hidden=False):
+    try:
+        return sorted(e for e in os.listdir(path) if hidden or not e.startswith("."))
+    except OSError:  # missing or not a folder
+        return []
+
+
+def tree_size(path):
+    """Bytes in a file or folder, without following links or crossing onto another drive
+    (like du -sbx). Folders it can't read, e.g. root-owned container data, are skipped."""
+    try:
+        top = os.lstat(path)
+    except OSError:
+        return 0
+    if not os.path.isdir(path) or os.path.islink(path):
+        return top.st_size
+    total = 0
+    for dirpath, dirnames, filenames in os.walk(path):
+        keep = []
+        for d in dirnames:
+            try:
+                if os.lstat(os.path.join(dirpath, d)).st_dev == top.st_dev:
+                    keep.append(d)
+            except OSError:
+                pass
+        dirnames[:] = keep
+        for f in filenames:
+            try:
+                total += os.lstat(os.path.join(dirpath, f)).st_size
+            except OSError:
+                pass
+    return total
+
+
+def measure_usage():
+    """What's using each data drive: every folder in your home folder (on its drive) and every
+    folder at the top of other drives, the items inside each movable folder, and Docker's images,
+    containers, volumes and build cache."""
+    drives_list = drives()
+    home = os.path.expanduser("~")
+    places = []
+    for m in data_mounts(drives_list):
+        if mount_of(home) == m:
+            for e in entries(home, hidden=True):
+                places.append(("~/" + e, os.path.join(home, e), m))
+        if m != "/":
+            for e in entries(m):
+                if e != "lost+found":
+                    places.append((os.path.join(m, e), os.path.join(m, e), m))
+    places = [{"name": n, "path": p, "mount": m, "bytes": tree_size(p)} for n, p, m in places
+              if not os.path.islink(p) and mount_of(p) == m and p != home]
+    items = []
+    for folder in movable_folders(drives_list):
+        for loc in folder["locations"]:
+            for e in entries(loc["path"]):
+                path = os.path.join(loc["path"], e)
+                items.append({"folder": folder["name"], "name": e, "path": path,
+                              "mount": loc["mount"], "bytes": tree_size(path)})
+    docker = []
+    for ln in run(["docker", "system", "df", "--format", "{{json .}}"], timeout=120).splitlines():
+        try:
+            d = json.loads(ln)
+        except ValueError:
+            continue
+        docker.append({"type": d.get("Type"), "bytes": parse_docker_size(d.get("Size")),
+                       "reclaimable": parse_docker_size(d.get("Reclaimable"))})
+    return {"t": time.time(), "movable": CONFIG["movable_folders"],
+            "places": sorted(places, key=lambda p: -p["bytes"]),
+            "items": sorted(items, key=lambda i: -i["bytes"]), "docker": docker}
+
+
+def refresh_usage_in_background(path):
+    """Forks a detached child that measures and saves usage, so a poll never waits on du.
+    A lock file stops a second refresh while one is running."""
+    lock = path + ".lock"
+    try:
+        if time.time() - os.path.getmtime(lock) < USAGE_MAX_AGE:
+            return
+    except OSError:
+        pass
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    open(lock, "w").close()
+    if os.fork():
+        return
+    try:  # child: let go of ssh's pipes, measure, write atomically
+        os.setsid()
+        null = os.open(os.devnull, os.O_RDWR)
+        for fd in (0, 1, 2):
+            os.dup2(null, fd)
+        usage = measure_usage()
+        with open(path + ".tmp", "w") as f:
+            json.dump(usage, f)
+        os.replace(path + ".tmp", path)
+    finally:
+        try:
+            os.remove(lock)
+        except OSError:
+            pass
+        os._exit(0)
+
+
+def space_usage():
+    """The last measured usage (None until the first measurement), refreshed when it's old.
+    Moving an item marks the file old (mtime 0), so the next poll measures again."""
+    path = os.path.expanduser(USAGE_CACHE)
+    try:
+        age = time.time() - os.path.getmtime(path)
+        with open(path) as f:
+            usage = json.load(f)
+    except (OSError, ValueError):
+        age, usage = None, None
+    # Measure again when it's old, or when the movable folders changed in Settings.
+    if age is None or age > USAGE_MAX_AGE or usage.get("movable") != CONFIG["movable_folders"]:
+        refresh_usage_in_background(path)
+    return usage
+
+
 # -------------------------------------------------------------------- main --
 def main():
     if len(sys.argv) > 1:  # settings from the Mac app; unknown keys are ignored
         CONFIG.update({k: v for k, v in json.loads(sys.argv[1]).items() if k in DEFAULTS})
     t0 = time.time()
+    usage = space_usage()  # before any threads start, since it may fork
     gw, gw_dev = default_gateway()
     with ThreadPoolExecutor(10) as ex:
         f_host = ex.submit(host)
@@ -776,6 +1027,7 @@ def main():
         f_gw = ex.submit(ping, gw) if gw else None
         f_ctrs = ex.submit(containers)
         f_router = ex.submit(router)
+        f_drives = ex.submit(drives)
         ctrs = f_ctrs.result()
         f_cf = ex.submit(cloudflare, ctrs)
         f_svc = ex.submit(services, ctrs)
@@ -793,6 +1045,8 @@ def main():
             "containers": ctrs,
             "router": f_router.result(),
             "tunnels": f_cf.result(),
+            "storage": {"drives": f_drives.result(), "movable": movable_folders(f_drives.result()), "usage": usage,
+                        "unmounted": unmounted_fstab(read("/etc/fstab"), mounted_points())},
         }
         snapshot["services"], snapshot["services_config"] = f_svc.result()
     snapshot["collector_ms"] = round((time.time() - t0) * 1000)

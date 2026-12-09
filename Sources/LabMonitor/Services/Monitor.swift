@@ -20,6 +20,10 @@ final class Monitor {
     private(set) var publicChecks: [PublicCheck] = []
     private(set) var tracker = RateTracker()
     private(set) var alertCenter = AlertCenter()
+    /// What every chart reads: the Pi's record for the chart window plus this app's newest readings.
+    private(set) var history = History()
+    /// Why the Pi's history couldn't be loaded, if it couldn't. Charts then show only this session.
+    private(set) var recorderProblem: String?
 
     private var notifier = AlertNotifier()
     private var failures = 0
@@ -27,6 +31,8 @@ final class Monitor {
     private var loopTask: Task<Void, Never>?
     private var currentPoll: Task<Void, Never>?
     private var lastPublicCheck = Date.distantPast
+    private var piHistory: (samples: [String: [Sample]], bucket: TimeInterval) = ([:], 60)
+    private var piLoaded: (at: Date, window: TimeInterval)?
 
     init(settings: AppSettings) {
         self.settings = settings
@@ -37,7 +43,6 @@ final class Monitor {
 
     // MARK: - What views read
 
-    var history: History { tracker.history }
     var cpuPercent: Double? { tracker.cpuPercent }
     var corePercents: [Double] { tracker.corePercents }
     var rates: [String: (rx: Double, tx: Double)] { tracker.rates }
@@ -113,6 +118,7 @@ final class Monitor {
             if tracker.ingest(snap) {
                 snapshot = snap
                 lastUpdated = Date()
+                rebuildHistory()
             }
             failures = 0
             lastError = nil
@@ -124,6 +130,7 @@ final class Monitor {
             if failures >= 2 || snapshot == nil { connection = .failed(error.localizedDescription) }
         }
         lastPollDuration = Date().timeIntervalSince(started)
+        if connection == .connected { await loadPiHistory(force: false) }
         await runPublicChecks(force: false)
         evaluateAlerts()
     }
@@ -134,10 +141,36 @@ final class Monitor {
         publicChecks = await PublicChecker.check(settings.publicURLs)
     }
 
+    // MARK: - History kept on the Pi
+
+    /// Fetches the chart window from the Pi's recorder (installing it if needed). Runs at most
+    /// once a minute unless forced or the window changed; the Pi only adds a row a minute.
+    func loadPiHistory(force: Bool) async {
+        let window = settings.chartWindow
+        if !force, let piLoaded, piLoaded.window == window, Date().timeIntervalSince(piLoaded.at) < 60 { return }
+        piLoaded = (Date(), window)
+        do {
+            let result = try await PiRecorder(ssh: ssh, config: settings.recorderConfig).load(window: window)
+            piHistory = (result.samples, result.bucket)
+            recorderProblem = nil
+        } catch {
+            if Task.isCancelled { piLoaded = nil; return }   // a newer poll replaced this one; try again then
+            recorderProblem = error.localizedDescription
+        }
+        rebuildHistory()
+    }
+
+    private func rebuildHistory() {
+        history = History.merged(pi: piHistory.samples, bucket: piHistory.bucket, live: tracker.history,
+                                 window: settings.chartWindow)
+    }
+
     /// The collector ships inside the app and is streamed to the Pi each poll.
     static let collectorScript = script("collector")
     /// Streamed to the Pi to install an app (see AppManager).
     static let installerScript = script("installer")
+    /// Installed on the Pi to keep history (see PiRecorder).
+    static let recorderScript = script("recorder")
 
     private static func script(_ name: String) -> Data {
         // In the .app bundle it's in Contents/Resources; under `swift run` it's in the SwiftPM resource bundle.
@@ -151,7 +184,8 @@ final class Monitor {
     // MARK: - Alerts
 
     private func evaluateAlerts() {
-        let input = AlertInput(snapshot: snapshot, history: history, publicChecks: publicChecks,
+        // Alerts look at this session's readings, which are every few seconds, not minute averages.
+        let input = AlertInput(snapshot: snapshot, history: tracker.history, publicChecks: publicChecks,
                                consecutiveFailures: failures, lastError: lastError, config: settings.alerts)
         for alert in alertCenter.update(AlertRules.evaluate(input)) {
             notifier.post(alert, enabled: settings.notificationsEnabled)

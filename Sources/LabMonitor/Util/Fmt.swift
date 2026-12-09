@@ -79,6 +79,25 @@ enum Fmt {
         return f
     }()
 
+    /// "Tue 14:07", for charts that span days.
+    static let dayClock: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "EEE HH:mm"
+        return f
+    }()
+
+    /// "3 Dec", for charts that span weeks.
+    static let day: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "d MMM"
+        return f
+    }()
+
+    /// Chart axis labels: the clock within a day, the weekday within a week, the date beyond.
+    static func axisTime(window: TimeInterval) -> DateFormatter {
+        window > 7 * 86400 ? day : window > 86400 ? dayClock : clock
+    }
+
     static let time: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "HH:mm:ss"

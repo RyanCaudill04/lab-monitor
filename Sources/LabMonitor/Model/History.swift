@@ -11,6 +11,13 @@ struct Series {
     private(set) var samples: [Sample] = []
     var capacity = 720
 
+    init() {}
+
+    init(samples: [Sample]) {
+        self.samples = samples
+        capacity = Swift.max(capacity, samples.count)
+    }
+
     mutating func append(_ value: Double?, at date: Date) {
         guard let value, value.isFinite else { return }
         samples.append(Sample(date: date, value: value))
@@ -43,6 +50,28 @@ struct History {
     subscript(key: String) -> [Sample] { storage[key]?.samples ?? [] }
     func last(_ key: String) -> Double? { storage[key]?.last }
     func series(_ key: String) -> Series { storage[key] ?? Series() }
+
+    /// What charts show: the Pi's record for the window (one point per `bucket` seconds),
+    /// then the app's own readings from after the Pi's last bucket. The newest live reading
+    /// always comes last, so `last(_:)` is the value right now, not a bucket's average.
+    /// With nothing from the Pi yet, it's just the app's readings.
+    static func merged(pi: [String: [Sample]], bucket: TimeInterval, live: History,
+                       window: TimeInterval, now: Date = Date()) -> History {
+        let start = now.addingTimeInterval(-window)
+        var out = History()
+        for key in Set(pi.keys).union(live.storage.keys) {
+            let older = (pi[key] ?? []).filter { $0.date >= start }
+            let recent = live[key].filter { $0.date >= start }
+            guard let lastPi = older.last?.date else {
+                out.storage[key] = Series(samples: recent)
+                continue
+            }
+            var newer = recent.filter { $0.date >= lastPi.addingTimeInterval(bucket) }
+            if newer.isEmpty, let now = recent.last, now.date > lastPi { newer = [now] }
+            out.storage[key] = Series(samples: older + newer)
+        }
+        return out
+    }
 }
 
 enum Metric {
