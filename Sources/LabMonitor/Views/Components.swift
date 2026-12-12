@@ -184,6 +184,7 @@ struct Sparkline: View {
             }
             .chartYScale(domain: domain ?? autoDomain)
             .chartXScale(domain: settings.chartDomain())
+            .chartPlotStyle { $0.clipped() }
             .chartXAxis(.hidden)
             .chartYAxis(.hidden)
             .accessibilityHidden(true)
