@@ -83,7 +83,7 @@ ssh raspberrypi 'mkdir -p ~/.config/lab-monitor' && scp pi/services.toml raspber
 | Section | Highlights |
 |---|---|
 | Overview | CPU / temperature / memory / disk with sparklines, active alerts, summaries of everything below |
-| Containers | grouped by compose project; CPU history, net/disk IO, health, restarts; start / stop / restart (with confirmation); logs |
+| Containers | Grouped by compose project in folding groups, each showing its worst status. Pick one for Overview (live CPU and memory charts, net/disk IO), Logs and Config tabs; start / stop / restart (with confirmation) |
 | Pi router | Path (devices → Pi → home router → Internet), LAN throughput chart, WAN latency/loss and Wi‑Fi signal, live NAT flows, DNS lookups, firewall rules, DHCP log |
 | Devices | One card per device on the Pi's network (a game console, a laptop, anything plugged into the Pi's Ethernet port): status, address, lease, who it's talking to and what it looked up. Rename any device; new ones appear automatically |
 | Cloudflare | each tunnel's edge connections and locations, requests/min, response codes, reconnects, version vs. latest, recent warnings; public endpoint checks through Cloudflare; traffic-spike and 5xx alerts (from the `pi-watchdog` plan) |
@@ -159,3 +159,7 @@ These are deliberately left for you:
 1. **Decode the throttle flags.** Implement `ThrottleFlags.describe` in `Model/ThrottleFlags.swift`. The bit layout is in the comment. `swift test` runs `ThrottleFlagsTests`, which are skipped until you start. Your output appears on the System screen.
 2. **Reserve the PS5's IP.** dnsmasq can pin a MAC to an address with `dhcp-host=bc:33:29:00:00:01,192.168.50.10,ps5`. Add it to `pi/pi-router/dnsmasq.conf`, redeploy, and watch the lease change on the Router screen. Bonus: give the hostname to dnsmasq, so `Lease.displayName` uses it instead of the vendor guess.
 3. **Add your own alert rule.** For example, "PS5 lease is about to expire" or "more than N NAT flows from one device". Add a case to `AlertRule` (its name and any threshold, so it shows in Settings), raise it in `AlertRules.router`, then write a test in `AlertRulesTests` using `SampleSnapshot`.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
