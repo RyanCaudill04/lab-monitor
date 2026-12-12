@@ -157,7 +157,7 @@ struct LogsView: View {
 }
 
 /// One log line: time, level (only when it matters), message.
-private struct LogRow: View {
+struct LogRow: View {
     var line: LogLine
 
     var body: some View {
