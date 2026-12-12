@@ -19,7 +19,7 @@ struct MenuBarView: View {
                     }
                 }
                 section("Apps") {
-                    ForEach(s.services) { StatusRow(level: $0.level(in: s), name: $0.name, value: $0.summary(in: s)) }
+                    ForEach(s.services) { StatusRow(level: $0.level(in: s, stopped: monitor.settings.stoppedApps), name: $0.name, value: $0.summary(in: s)) }
                 }
                 if !monitor.problems.isEmpty {
                     section("Needs attention") {

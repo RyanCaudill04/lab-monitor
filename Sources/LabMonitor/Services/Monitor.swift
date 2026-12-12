@@ -185,8 +185,13 @@ final class Monitor {
 
     private func evaluateAlerts() {
         // Alerts look at this session's readings, which are every few seconds, not minute averages.
+        if let snapshot {
+            let still = AlertRules.stillStopped(settings.stoppedApps, in: snapshot)
+            if still != settings.stoppedApps { settings.stoppedApps = still }
+        }
         let input = AlertInput(snapshot: snapshot, history: tracker.history, publicChecks: publicChecks,
-                               consecutiveFailures: failures, lastError: lastError, config: settings.alerts)
+                               consecutiveFailures: failures, lastError: lastError, config: settings.alerts,
+                               stoppedApps: Set(settings.stoppedApps.keys))
         for alert in alertCenter.update(AlertRules.evaluate(input)) {
             notifier.post(alert, enabled: settings.notificationsEnabled)
         }

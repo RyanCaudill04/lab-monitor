@@ -29,7 +29,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
 # ---------------------------------------------------------------- settings --
-SCHEMA = 6  # bump whenever the JSON shape changes; the app refuses a mismatch
+SCHEMA = 7  # bump whenever the JSON shape changes; the app refuses a mismatch
 DEFAULTS = {  # overridden by the app's settings argument
     "router_container": "pi-router",
     "ping_target": "1.1.1.1",
@@ -239,6 +239,53 @@ def default_gateway():
     except Exception:
         pass
     return None, None
+
+
+# --------------------------------------------------------------- tailscale --
+def parse_tailscale(status, ssh_connection):
+    """`tailscale status --json` plus $SSH_CONNECTION -> how this poll reached the Pi.
+
+    The first word of SSH_CONNECTION is the Mac's address as the Pi sees it. When that is one
+    of a peer's Tailscale IPs, the poll came over the tailnet, and the peer's CurAddr says
+    whether the path is direct (an ip:port) or relayed (empty, through its DERP region).
+    None when Tailscale isn't running on the Pi."""
+    if not status or status.get("BackendState") != "Running":
+        return None
+    me = status.get("Self") or {}
+    client = (ssh_connection or "").split()[0] if ssh_connection else None
+
+    def name(node):
+        return (node.get("DNSName") or "").split(".")[0] or node.get("HostName")
+
+    def ipv4(node):
+        return next((ip for ip in node.get("TailscaleIPs") or [] if "." in ip), None)
+
+    peer = next((p for p in (status.get("Peer") or {}).values()
+                 if client and client in (p.get("TailscaleIPs") or [])), None)
+    return {
+        "name": name(me),
+        "ip": ipv4(me),
+        "tailnet": status.get("MagicDNSSuffix") or None,
+        "key_expiry": iso_to_epoch(me.get("KeyExpiry")),  # None: expiry turned off
+        "client_ip": client,
+        "peer": peer and {
+            "name": name(peer),
+            "ip": client,
+            "endpoint": peer.get("CurAddr") or None,
+            "relay": peer.get("Relay") or None,
+        },
+    }
+
+
+def tailscale():
+    if not any(os.access(os.path.join(d, "tailscale"), os.X_OK)
+               for d in os.environ.get("PATH", "").split(os.pathsep)):
+        return None
+    try:
+        status = json.loads(run(["tailscale", "status", "--json"], timeout=3) or "null")
+    except ValueError:
+        return None
+    return parse_tailscale(status, os.environ.get("SSH_CONNECTION"))
 
 
 # ------------------------------------------------------------------ docker --
@@ -1019,7 +1066,7 @@ def main():
     t0 = time.time()
     usage = space_usage()  # before any threads start, since it may fork
     gw, gw_dev = default_gateway()
-    with ThreadPoolExecutor(10) as ex:
+    with ThreadPoolExecutor(11) as ex:
         f_host = ex.submit(host)
         f_ifs = ex.submit(interfaces)
         f_wifi = ex.submit(wifi)
@@ -1028,6 +1075,7 @@ def main():
         f_ctrs = ex.submit(containers)
         f_router = ex.submit(router)
         f_drives = ex.submit(drives)
+        f_ts = ex.submit(tailscale)
         ctrs = f_ctrs.result()
         f_cf = ex.submit(cloudflare, ctrs)
         f_svc = ex.submit(services, ctrs)
@@ -1045,6 +1093,7 @@ def main():
             "containers": ctrs,
             "router": f_router.result(),
             "tunnels": f_cf.result(),
+            "tailscale": f_ts.result(),
             "storage": {"drives": f_drives.result(), "movable": movable_folders(f_drives.result()), "usage": usage,
                         "unmounted": unmounted_fstab(read("/etc/fstab"), mounted_points())},
         }

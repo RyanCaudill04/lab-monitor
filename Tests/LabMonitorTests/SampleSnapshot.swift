@@ -6,7 +6,7 @@ import Foundation
 enum SampleSnapshot {
     static let json = #"""
     {
-      "schema": 6, "t": 1796487000.0, "collector_ms": 2100, "errors": [],
+      "schema": 7, "t": 1796487000.0, "collector_ms": 2100, "errors": [],
       "host": {
         "hostname": "raspberrypi", "model": "Raspberry Pi 5 Model B Rev 1.1", "os": "Debian GNU/Linux 13 (trixie)",
         "kernel": "6.18.50+rpt-rpi-2712", "uptime_s": 400000.0, "load": [0.1, 0.05, 0.01],
@@ -95,6 +95,8 @@ enum SampleSnapshot {
                        "server_state": "sleeping", "backup_count": 12, "backup_total_bytes": 24835462288,
                        "latest_backup": {"name": "world-20261205-043500.tar.gz", "t": 1796467002.5, "bytes": 2181996471}}}
       ],
+      "tailscale": {"name": "raspberrypi", "ip": "100.64.0.2", "tailnet": "tail0000.ts.net", "key_expiry": null,
+                    "client_ip": "100.64.0.1", "peer": {"name": "macbook", "ip": "100.64.0.1", "endpoint": "192.168.1.46:41641", "relay": "mia"}},
       "services_config": {"path": "/home/pi/.config/lab-monitor/services.toml", "found": true, "error": null}
     }
     """#

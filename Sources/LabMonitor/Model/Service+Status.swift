@@ -7,8 +7,16 @@ extension Service {
         containers.compactMap(s.container)
     }
 
+    /// Containers decide, or for an app without any, whether its web interface answers.
+    func isRunning(in s: Snapshot) -> Bool {
+        let ctrs = containerList(in: s)
+        return ctrs.isEmpty ? checks.contains(where: \.ok) : ctrs.contains(where: \.isRunning)
+    }
+
     /// Worst of: its containers (those expected to run), health checks, Minecraft, and tunnel.
-    func level(in s: Snapshot) -> Level {
+    /// An app you stopped from Lab Monitor is just off.
+    func level(in s: Snapshot, stopped: [String: Date] = [:]) -> Level {
+        if stopped[name] != nil { return .off }
         var levels = containerList(in: s).filter(\.expectedRunning).map(\.level)
         levels += checks.map { $0.ok ? Level.ok : .bad }
         if let mc = minecraft { levels.append(mc.online ? .ok : .bad) }

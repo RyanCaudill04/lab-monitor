@@ -49,6 +49,11 @@ final class AppSettings {
             defaults.set(alerts.thresholds, forKey: "alertThresholds")
         }
     }
+    /// Apps you stopped from Lab Monitor, by service name, and when. Their alerts stay quiet
+    /// until you start them again (or they're seen running again).
+    var stoppedApps: [String: Date] {
+        didSet { defaults.set(stoppedApps.mapValues(\.timeIntervalSince1970), forKey: "stoppedApps") }
+    }
 
     // MARK: Devices
     /// Names you give LAN devices, keyed by MAC address.
@@ -87,5 +92,7 @@ final class AppSettings {
         alerts = AlertConfig(disabled: Set(defaults.stringArray(forKey: "disabledAlerts") ?? []),
                              thresholds: defaults.dictionary(forKey: "alertThresholds") as? [String: Double] ?? [:])
         deviceNames = defaults.dictionary(forKey: "deviceNames") as? [String: String] ?? [:]
+        stoppedApps = (defaults.dictionary(forKey: "stoppedApps") as? [String: Double] ?? [:])
+            .mapValues(Date.init(timeIntervalSince1970:))
     }
 }

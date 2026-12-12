@@ -45,15 +45,22 @@ final class AppManager {
     }
 
     /// Uses the app's start/stop commands if it has them, otherwise starts or stops its containers.
+    /// Stopping an app here mutes its alerts, since it's meant to be down; starting it unmutes them.
     func setRunning(_ service: Service, _ running: Bool) async {
         let command = running ? "start" : "stop"
         let label = running ? "Starting…" : "Stopping…"
+        let shell: String
         if let id = service.appId, service.commands.contains(command) {
-            await run(id, label, "cd \(folder(id)) && sh .lab/\(command).sh 1>&2")
+            shell = "cd \(folder(id)) && sh .lab/\(command).sh 1>&2"
         } else if !service.containers.isEmpty {
-            let names = service.containers.map(shellQuote).joined(separator: " ")
-            await run(service.appId ?? service.name, label, "docker \(command) \(names) 1>&2")
+            shell = "docker \(command) \(service.containers.map(shellQuote).joined(separator: " ")) 1>&2"
+        } else {
+            return
         }
+        // Mute before stopping, so a poll that lands mid-stop doesn't raise alerts.
+        if !running { monitor.settings.stoppedApps[service.name] = Date() }
+        let ok = await run(service.appId ?? service.name, label, shell)
+        if running == ok { monitor.settings.stoppedApps[service.name] = nil }   // started, or the stop failed
     }
 
     /// Runs the app's uninstall command, then removes its .lab folder (so it's no longer an app)
@@ -93,15 +100,19 @@ final class AppManager {
 
     private func folder(_ id: String) -> String { "\"$HOME/lab-apps/\"\(shellQuote(id))" }
 
-    /// Commands send their output to stderr, so a failure's message carries it.
-    private func run(_ key: String, _ label: String, _ command: String, timeout: TimeInterval = 1800) async {
+    /// Commands send their output to stderr, so a failure's message carries it. Returns whether it worked.
+    @discardableResult
+    private func run(_ key: String, _ label: String, _ command: String, timeout: TimeInterval = 1800) async -> Bool {
         busy[key] = label
         defer { busy[key] = nil }
+        var ok = true
         do {
             _ = try await monitor.ssh.run(command, timeout: timeout)   // image pulls can be slow
         } catch {
+            ok = false
             notice = Notice(title: "That didn't work", message: redactSecrets(error.localizedDescription))
         }
         await monitor.poll()
+        return ok
     }
 }
