@@ -1,7 +1,8 @@
 #!/bin/sh
-# Builds build/LabMonitor.app from the Swift package (no Xcode project needed).
-#   ./scripts/build-app.sh          # build
-#   ./scripts/build-app.sh --open   # build and launch
+# Builds build/LabMonitor.app from the Swift package (no Xcode project needed) and installs it
+# as /Applications/Lab Monitor.app, quitting any running copy first.
+#   ./scripts/build-app.sh          # build and install
+#   ./scripts/build-app.sh --open   # build, install and launch
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -45,4 +46,17 @@ codesign --force --sign - "$APP"
 touch "$APP"
 echo "Built $APP"
 
-if [ "${1:-}" = "--open" ]; then open "$APP"; fi
+# Quit a running copy, so the next launch is this build and not the old process.
+if pkill -x LabMonitor; then
+    for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -x LabMonitor >/dev/null || break; sleep 0.3; done
+fi
+
+# Install where Alfred, Spotlight and Launchpad look, replacing the old copy,
+# so searching for "Lab Monitor" only ever finds the newest build.
+INSTALLED="/Applications/Lab Monitor.app"
+rm -rf "$INSTALLED"
+ditto "$APP" "$INSTALLED"
+touch "$INSTALLED"
+echo "Installed $INSTALLED"
+
+if [ "${1:-}" = "--open" ]; then open "$INSTALLED"; fi

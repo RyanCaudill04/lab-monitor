@@ -10,7 +10,7 @@ companion.
 
 ```sh
 sudo xcodebuild -license accept        # once per Xcode install
-./scripts/build-app.sh --open          # builds build/LabMonitor.app and launches it
+./scripts/build-app.sh --open          # builds, installs to /Applications and launches it
 swift test                                      # Swift unit tests
 python3 -m unittest discover -s Tests/collector # collector (Python) tests
 LABMON_LIVE=1 swift test --filter Live           # real collector on the Pi, plus the poll-overlap check
