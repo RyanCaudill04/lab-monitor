@@ -55,6 +55,10 @@ final class AppSettings {
         didSet { defaults.set(stoppedApps.mapValues(\.timeIntervalSince1970), forKey: "stoppedApps") }
     }
 
+    // MARK: Containers
+    /// Leave stopped containers out of the Containers list.
+    var hideStoppedContainers: Bool { didSet { defaults.set(hideStoppedContainers, forKey: "hideStoppedContainers") } }
+
     // MARK: Devices
     /// Names you give LAN devices, keyed by MAC address.
     var deviceNames: [String: String] { didSet { defaults.set(deviceNames, forKey: "deviceNames") } }
@@ -92,6 +96,7 @@ final class AppSettings {
         alerts = AlertConfig(disabled: Set(defaults.stringArray(forKey: "disabledAlerts") ?? []),
                              thresholds: defaults.dictionary(forKey: "alertThresholds") as? [String: Double] ?? [:])
         deviceNames = defaults.dictionary(forKey: "deviceNames") as? [String: String] ?? [:]
+        hideStoppedContainers = defaults.bool(forKey: "hideStoppedContainers")
         stoppedApps = (defaults.dictionary(forKey: "stoppedApps") as? [String: Double] ?? [:])
             .mapValues(Date.init(timeIntervalSince1970:))
     }

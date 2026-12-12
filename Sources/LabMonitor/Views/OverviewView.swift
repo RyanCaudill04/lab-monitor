@@ -130,7 +130,7 @@ struct OverviewView: View {
                  caption: appsUp < appLevels.count ? "\(appLevels.count - appsUp) need\(appLevels.count - appsUp == 1 ? "s" : "") a look" : "All responding",
                  level: appLevels.max() ?? .ok) { go(.apps) }
             Tile(label: "Containers", value: "\(ctrRunning) running",
-                 caption: ctrDown > 0 ? "\(ctrDown) stopped" : "of \(s.containers.count)",
+                 caption: ctrDown > 0 ? "\(ctrDown) inactive" : "of \(s.containers.count)",
                  level: ctrDown > 0 ? .bad : .ok) { go(.containers) }
         }
     }

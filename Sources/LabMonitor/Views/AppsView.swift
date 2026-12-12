@@ -29,7 +29,7 @@ struct AppsView: View {
                     tiles(active, in: s)
                 }
                 if !stopped.isEmpty {
-                    Text("Stopped").font(Theme.panelTitle).padding(.top, active.isEmpty ? 0 : 6)
+                    Text("Inactive").font(Theme.panelTitle).padding(.top, active.isEmpty ? 0 : 6)
                     tiles(stopped, in: s)
                 }
                 Text("Add apps").font(Theme.panelTitle).padding(.top, 6)
@@ -67,7 +67,7 @@ struct AppsView: View {
     private func subtitle(_ s: Snapshot) -> String {
         if let error = s.servicesConfig.error { return "services.toml couldn't be read: \(error)" }
         let stopped = split(s).stopped.count
-        return "\(Fmt.count(s.services.count, "app")) on the Pi\(stopped > 0 ? ", \(stopped) stopped" : ""). Click one to open it."
+        return "\(Fmt.count(s.services.count, "app")) on the Pi\(stopped > 0 ? ", \(stopped) inactive" : ""). Click one to open it."
     }
 }
 

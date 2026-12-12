@@ -80,10 +80,10 @@ struct CloudflareView: View {
                     HStack(spacing: 10) {
                         Image(systemName: p.isUp ? "checkmark.circle.fill" : stoppedApp != nil ? "pause.circle.fill" : "xmark.octagon.fill")
                             .foregroundStyle(p.isUp ? Theme.good : stoppedApp != nil ? Color.secondary : Theme.critical)
-                            .accessibilityLabel(p.isUp ? "Up" : stoppedApp != nil ? "Stopped" : "Down")
+                            .accessibilityLabel(p.isUp ? "Up" : stoppedApp != nil ? "Inactive" : "Down")
                         VStack(alignment: .leading, spacing: 1) {
                             Text(URL(string: p.url)?.host ?? p.url).font(.body.weight(.medium)).textSelection(.enabled)
-                            Text(stoppedApp.map { "\($0) is stopped, so this is expected" } ?? siteDetail(p))
+                            Text(stoppedApp.map { "\($0) is inactive, so this is expected" } ?? siteDetail(p))
                                 .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         }
                         Spacer()

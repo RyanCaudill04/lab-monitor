@@ -111,6 +111,10 @@ private struct GeneralSettings: View {
                     }
                     Hint("Services are described on the Pi in ~/.config/lab-monitor/services.toml. Compose projects that aren't listed there show up automatically.")
                 }
+                SettingsSection("Containers") {
+                    Toggle("Hide inactive containers", isOn: $settings.hideStoppedContainers).toggleStyle(.labSwitch)
+                    Hint("The Containers list shows only running ones. Inactive containers still raise alerts unless you stopped their app from Lab Monitor.")
+                }
                 SettingsSection("Public endpoints") {
                     Field(label: "URLs", hint: "One URL per line, checked from this Mac through Cloudflare every minute.") {
                         CodeField(text: $urlsText, placeholder: "https://example.com", height: 80)

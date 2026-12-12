@@ -13,7 +13,7 @@ struct ContainersView: View {
             let groups = grouped(s)
             let running = s.containers.filter(\.isRunning).count
             VStack(spacing: 0) {
-            PageHeader(title: "Containers", subtitle: "\(running) running, \(s.containers.count - running) stopped") {
+            PageHeader(title: "Containers", subtitle: "\(running) running, \(s.containers.count - running) inactive\(monitor.settings.hideStoppedContainers ? " (hidden)" : "")") {
                 DropPicker(options: [(UsageMetric?.none, "By project")]
                            + UsageMetric.allCases.map { (UsageMetric?.some($0), "By \($0.rawValue.lowercased())") },
                            selection: $sort)
@@ -105,7 +105,8 @@ struct ContainersView: View {
     }
 
     private func matches(_ c: Container) -> Bool {
-        search.isEmpty || c.name.localizedCaseInsensitiveContains(search) || c.image.localizedCaseInsensitiveContains(search)
+        if monitor.settings.hideStoppedContainers && !c.isRunning { return false }
+        return search.isEmpty || c.name.localizedCaseInsensitiveContains(search) || c.image.localizedCaseInsensitiveContains(search)
     }
 
     private func confirmMessage(_ action: Monitor.ContainerAction, _ name: String) -> String {
@@ -146,7 +147,7 @@ struct ContainerRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(container.name).font(.body.weight(.medium))
-                    if !container.isRunning, monitor.stoppedContainers[container.name] != nil { Badge(text: "Stopped on purpose") }
+                    if !container.isRunning, monitor.stoppedContainers[container.name] != nil { Badge(text: "Inactive by choice") }
                     if let h = container.health, h != "healthy" { Badge(text: h, color: Theme.warning) }
                     if container.tokenInArgs { Badge(text: "Token exposed", color: Theme.critical) }
                 }
@@ -188,7 +189,7 @@ struct ContainerDetail: View {
                     actions
                 }
                 if !container.isRunning, let app = monitor.stoppedContainers[container.name] {
-                    Label("You stopped \(app) from Lab Monitor, so its alerts are off until you start it again.", systemImage: "pause.circle")
+                    Label("\(app) is inactive because you stopped it from Lab Monitor, so its alerts are off until you start it again.", systemImage: "pause.circle")
                         .font(Theme.label).foregroundStyle(.secondary)
                 }
                 Card {
