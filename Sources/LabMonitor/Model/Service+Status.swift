@@ -35,3 +35,29 @@ extension Service {
         return "\(list.filter(\.isRunning).count) of \(list.count) running"
     }
 }
+
+// MARK: - Apps stopped on purpose
+
+extension Service {
+    /// Whether a public site is served by one of its containers: play.example.com by "play".
+    func servesSite(_ url: String) -> Bool {
+        guard let label = URL(string: url)?.host?.split(separator: ".").first?.lowercased() else { return false }
+        return containers.contains { $0.lowercased() == label }
+    }
+}
+
+extension Snapshot {
+    /// Container name -> its app, for apps you stopped from Lab Monitor (`AppSettings.stoppedApps`).
+    func containersStoppedOnPurpose(_ stopped: [String: Date]) -> [String: String] {
+        var out: [String: String] = [:]
+        for svc in services where stopped[svc.name] != nil {
+            for name in svc.containers { out[name] = svc.name }
+        }
+        return out
+    }
+
+    /// The stopped-on-purpose app serving a public site, if any.
+    func stoppedApp(servingSite url: String, _ stopped: [String: Date]) -> String? {
+        services.first { stopped[$0.name] != nil && $0.servesSite(url) }?.name
+    }
+}

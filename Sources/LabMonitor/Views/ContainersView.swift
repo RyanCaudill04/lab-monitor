@@ -142,10 +142,11 @@ struct ContainerRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            if busy { Spinner(size: 12) } else { StatusDot(level: container.level) }
+            if busy { Spinner(size: 12) } else { StatusDot(level: monitor.level(of: container)) }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(container.name).font(.body.weight(.medium))
+                    if !container.isRunning, monitor.stoppedContainers[container.name] != nil { Badge(text: "Stopped on purpose") }
                     if let h = container.health, h != "healthy" { Badge(text: h, color: Theme.warning) }
                     if container.tokenInArgs { Badge(text: "Token exposed", color: Theme.critical) }
                 }
@@ -181,10 +182,14 @@ struct ContainerDetail: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Theme.gap) {
                 HStack {
-                    StatusDot(level: container.level, size: 10)
+                    StatusDot(level: monitor.level(of: container), size: 10)
                     Text(container.name).font(.system(size: 20, weight: .semibold))
                     Spacer()
                     actions
+                }
+                if !container.isRunning, let app = monitor.stoppedContainers[container.name] {
+                    Label("You stopped \(app) from Lab Monitor, so its alerts are off until you start it again.", systemImage: "pause.circle")
+                        .font(Theme.label).foregroundStyle(.secondary)
                 }
                 Card {
                     Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 10) {

@@ -78,7 +78,7 @@ struct LogsView: View {
 
     private func level(of s: LogSource) -> Level {
         switch s {
-        case .container(let name): return monitor.snapshot?.container(name)?.level ?? .off
+        case .container(let name): return monitor.snapshot?.container(name).map(monitor.level(of:)) ?? .off
         case .journal: return monitor.snapshot?.tunnels.first { $0.kind == "systemd" }?.level ?? .off
         }
     }

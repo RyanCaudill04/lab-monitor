@@ -179,12 +179,7 @@ enum AlertRules {
             }
             ids.formUnion(svc.checks.map { "svc.http.\($0.url)" })
             ids.formUnion(["svc.mc.\(svc.name)", "svc.updater.\(svc.name)"])
-            let names = Set(svc.containers.map { $0.lowercased() })
-            for p in publicChecks {
-                if let label = URL(string: p.url)?.host?.split(separator: ".").first?.lowercased(), names.contains(label) {
-                    ids.insert("pub.\(p.url)")
-                }
-            }
+            ids.formUnion(publicChecks.filter { svc.servesSite($0.url) }.map { "pub.\($0.url)" })
         }
         return ids
     }

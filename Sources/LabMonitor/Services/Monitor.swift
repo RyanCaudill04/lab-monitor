@@ -58,6 +58,13 @@ final class Monitor {
     var problems: [Alert] { alertCenter.problems }
     func alerts(in category: Alert.Category) -> [Alert] { alertCenter.alerts(in: category) }
 
+    /// Container name -> its app, for apps you stopped from Lab Monitor.
+    var stoppedContainers: [String: String] { snapshot?.containersStoppedOnPurpose(settings.stoppedApps) ?? [:] }
+    /// A container's status, where one you stopped on purpose (with its app) is just off.
+    func level(of c: Container) -> Level { stoppedContainers[c.name] != nil ? .off : c.level }
+    /// The app you stopped that serves this public site, so a down site reads as expected.
+    func stoppedApp(servingSite url: String) -> String? { snapshot?.stoppedApp(servingSite: url, settings.stoppedApps) }
+
     var worstLevel: Level {
         if case .failed = connection { return .bad }
         switch alertCenter.worstSeverity {

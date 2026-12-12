@@ -119,8 +119,8 @@ struct OverviewView: View {
         let appsUp = appLevels.filter { $0 == .ok }.count
         let expected = s.containers.filter(\.expectedRunning)
         let ctrRunning = s.containers.filter(\.isRunning).count
-        let stoppedOnPurpose = Set(s.services.filter { settings.stoppedApps[$0.name] != nil }.flatMap(\.containers))
-        let ctrDown = expected.filter { !$0.isRunning && !stoppedOnPurpose.contains($0.name) }.count
+        let stoppedOnPurpose = monitor.stoppedContainers
+        let ctrDown = expected.filter { !$0.isRunning && stoppedOnPurpose[$0.name] == nil }.count
 
         return HStack(alignment: .top, spacing: 14) {
             Tile(label: "Tunnels", value: "\(connected) connected",

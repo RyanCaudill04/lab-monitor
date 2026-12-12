@@ -140,6 +140,9 @@ final class AlertRulesTests: XCTestCase {
         XCTAssertTrue(quiet.contains("pub.https://blog.example.com"), "other sites still alert")
         XCTAssertTrue(quiet.contains("sec.token.old_tunnel"), "other findings still alert")
         XCTAssertEqual(s.services.first { $0.name == "Minecraft" }?.level(in: s, stopped: ["Minecraft": Date()]), .off)
+        XCTAssertEqual(s.containersStoppedOnPurpose(["Minecraft": Date()]), ["mc-server": "Minecraft"])
+        XCTAssertEqual(s.stoppedApp(servingSite: "https://mc-server.example.com", ["Minecraft": Date()]), "Minecraft")
+        XCTAssertNil(s.stoppedApp(servingSite: "https://mc-server.example.com", [:]), "only while it's stopped on purpose")
     }
 
     func testStoppedAppsUnmuteWhenRunningAgainOrGone() throws {
