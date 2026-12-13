@@ -76,13 +76,15 @@ struct CloudflareView: View {
             }
             VStack(spacing: 10) {
                 ForEach(monitor.publicChecks) { p in
+                    let stoppedApp = p.isUp ? nil : monitor.stoppedApp(servingSite: p.url)
                     HStack(spacing: 10) {
-                        Image(systemName: p.isUp ? "checkmark.circle.fill" : "xmark.octagon.fill")
-                            .foregroundStyle(p.isUp ? Theme.good : Theme.critical)
-                            .accessibilityLabel(p.isUp ? "Up" : "Down")
+                        Image(systemName: p.isUp ? "checkmark.circle.fill" : stoppedApp != nil ? "pause.circle.fill" : "xmark.octagon.fill")
+                            .foregroundStyle(p.isUp ? Theme.good : stoppedApp != nil ? Color.secondary : Theme.critical)
+                            .accessibilityLabel(p.isUp ? "Up" : stoppedApp != nil ? "Inactive" : "Down")
                         VStack(alignment: .leading, spacing: 1) {
                             Text(URL(string: p.url)?.host ?? p.url).font(.body.weight(.medium)).textSelection(.enabled)
-                            Text(siteDetail(p)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            Text(stoppedApp.map { "\($0) is inactive, so this is expected" } ?? siteDetail(p))
+                                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         }
                         Spacer()
                         Text(Fmt.ms(p.latencyMs)).font(.callout).monospacedDigit().foregroundStyle(.secondary)

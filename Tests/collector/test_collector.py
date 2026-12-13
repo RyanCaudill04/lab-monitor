@@ -230,6 +230,50 @@ class Storage(unittest.TestCase):
             self.assertEqual(refreshed, [path])
 
 
+class Tailscale(unittest.TestCase):
+    # Trimmed from `tailscale status --json` on the Pi (addresses changed).
+    STATUS = {
+        "BackendState": "Running", "MagicDNSSuffix": "tail0000.ts.net",
+        "Self": {"HostName": "raspberrypi", "DNSName": "raspberrypi.tail0000.ts.net.",
+                 "TailscaleIPs": ["100.64.0.2", "fd7a:115c:a1e0::2"]},
+        "Peer": {"nodekey:abc": {"HostName": "Mac", "DNSName": "macbook.tail0000.ts.net.",
+                                 "TailscaleIPs": ["100.64.0.1", "fd7a:115c:a1e0::1"],
+                                 "CurAddr": "192.168.1.46:41641", "Relay": "mia"}},
+    }
+
+    def peer(self, **changes):
+        status = {**self.STATUS, "Peer": {"nodekey:abc": {**self.STATUS["Peer"]["nodekey:abc"], **changes}}}
+        return status
+
+    def test_direct_over_the_tailnet(self):
+        ts = collector.parse_tailscale(self.STATUS, "100.64.0.1 60612 100.64.0.2 22")
+        self.assertEqual((ts["name"], ts["ip"], ts["tailnet"], ts["client_ip"]),
+                         ("raspberrypi", "100.64.0.2", "tail0000.ts.net", "100.64.0.1"))
+        self.assertIsNone(ts["key_expiry"])
+        self.assertEqual(ts["peer"], {"name": "macbook", "ip": "100.64.0.1",
+                                      "endpoint": "192.168.1.46:41641", "relay": "mia"})
+
+    def test_relayed_has_no_endpoint(self):
+        ts = collector.parse_tailscale(self.peer(CurAddr=""), "100.64.0.1 60612 100.64.0.2 22")
+        self.assertIsNone(ts["peer"]["endpoint"])
+        self.assertEqual(ts["peer"]["relay"], "mia")
+
+    def test_lan_ssh_is_not_through_tailscale(self):
+        ts = collector.parse_tailscale(self.STATUS, "192.168.1.46 60612 192.168.1.37 22")
+        self.assertIsNone(ts["peer"])
+        self.assertEqual(ts["client_ip"], "192.168.1.46")
+
+    def test_key_expiry(self):
+        status = {**self.STATUS, "Self": {**self.STATUS["Self"], "KeyExpiry": "2027-06-10T17:07:38Z"}}
+        ts = collector.parse_tailscale(status, None)
+        self.assertEqual(ts["key_expiry"], 1812647258.0)
+        self.assertIsNone(ts["client_ip"])
+
+    def test_not_running(self):
+        self.assertIsNone(collector.parse_tailscale({"BackendState": "Stopped"}, None))
+        self.assertIsNone(collector.parse_tailscale(None, None))
+
+
 class Privacy(unittest.TestCase):
     def test_scrub_removes_tokens(self):
         line = "tunnel run --token eyJhIjoiZmFrZS1hY2NvdW50LWZvci10ZXN0cyJ9 password=hunter2"

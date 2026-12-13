@@ -58,6 +58,13 @@ final class Monitor {
     var problems: [Alert] { alertCenter.problems }
     func alerts(in category: Alert.Category) -> [Alert] { alertCenter.alerts(in: category) }
 
+    /// Container name -> its app, for apps you stopped from Lab Monitor.
+    var stoppedContainers: [String: String] { snapshot?.containersStoppedOnPurpose(settings.stoppedApps) ?? [:] }
+    /// A container's status, where one you stopped on purpose (with its app) is just off.
+    func level(of c: Container) -> Level { stoppedContainers[c.name] != nil ? .off : c.level }
+    /// The app you stopped that serves this public site, so a down site reads as expected.
+    func stoppedApp(servingSite url: String) -> String? { snapshot?.stoppedApp(servingSite: url, settings.stoppedApps) }
+
     var worstLevel: Level {
         if case .failed = connection { return .bad }
         switch alertCenter.worstSeverity {
@@ -185,8 +192,13 @@ final class Monitor {
 
     private func evaluateAlerts() {
         // Alerts look at this session's readings, which are every few seconds, not minute averages.
+        if let snapshot {
+            let still = AlertRules.stillStopped(settings.stoppedApps, in: snapshot)
+            if still != settings.stoppedApps { settings.stoppedApps = still }
+        }
         let input = AlertInput(snapshot: snapshot, history: tracker.history, publicChecks: publicChecks,
-                               consecutiveFailures: failures, lastError: lastError, config: settings.alerts)
+                               consecutiveFailures: failures, lastError: lastError, config: settings.alerts,
+                               stoppedApps: Set(settings.stoppedApps.keys))
         for alert in alertCenter.update(AlertRules.evaluate(input)) {
             notifier.post(alert, enabled: settings.notificationsEnabled)
         }

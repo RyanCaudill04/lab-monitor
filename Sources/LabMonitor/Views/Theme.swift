@@ -91,6 +91,9 @@ struct BenchTimeAxes: ViewModifier {
     func body(content: Content) -> some View {
         content
             .chartXScale(domain: settings.chartDomain())
+            // Samples carry the Pi's clock and the axis ends at this Mac's "now". Charts doesn't
+            // clip marks outside the domain, so a Pi clock running ahead drew lines past the edge.
+            .chartPlotStyle { $0.clipped() }
             .chartXAxis {
                 AxisMarks(values: .automatic(desiredCount: 4)) { value in
                     AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5)).foregroundStyle(Theme.grid)

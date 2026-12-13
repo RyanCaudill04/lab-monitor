@@ -138,6 +138,8 @@ struct AlertInput {
     var consecutiveFailures: Int
     var lastError: String?
     var config = AlertConfig()
+    /// Apps stopped from Lab Monitor (service names): their down/failing alerts are expected.
+    var stoppedApps: Set<String> = []
     var now = Date()
 }
 
@@ -159,8 +161,39 @@ enum AlertRules {
             out += cloudflare(s, input)
             out += services(s, input)
         }
-        return out.filter { c.isOn($0.rule) }
+        let expected = input.snapshot.map { stoppedAppAlertIDs($0, stopped: input.stoppedApps, publicChecks: input.publicChecks) } ?? []
+        return out.filter { c.isOn($0.rule) && !expected.contains($0.id) }
             .sorted { ($0.severity, $1.title) > ($1.severity, $0.title) }
+    }
+
+    // MARK: Apps stopped on purpose
+
+    /// The alerts an app you stopped from Lab Monitor raises just by being stopped: its containers
+    /// down, its checks failing, and public sites named after one of its containers
+    /// (play.example.com is served by the "play" container).
+    static func stoppedAppAlertIDs(_ s: Snapshot, stopped: Set<String>, publicChecks: [PublicCheck]) -> Set<String> {
+        var ids = Set<String>()
+        for svc in s.services where stopped.contains(svc.name) {
+            for name in svc.containers {
+                ids.formUnion(["ctr.down.\(name)", "ctr.unhealthy.\(name)", "ctr.restarting.\(name)"])
+            }
+            ids.formUnion(svc.checks.map { "svc.http.\($0.url)" })
+            ids.formUnion(["svc.mc.\(svc.name)", "svc.updater.\(svc.name)"])
+            ids.formUnion(publicChecks.filter { svc.servesSite($0.url) }.map { "pub.\($0.url)" })
+        }
+        return ids
+    }
+
+    /// Which stopped apps stay muted. One that's gone, or seen fully running again after a
+    /// grace period (started some other way), is unmuted so its alerts work again.
+    /// The grace period covers polls already in flight when it was stopped.
+    static func stillStopped(_ stopped: [String: Date], in s: Snapshot, now: Date = Date(), grace: TimeInterval = 120) -> [String: Date] {
+        stopped.filter { name, since in
+            guard let svc = s.services.first(where: { $0.name == name }) else { return false }
+            let ctrs = svc.containerList(in: s)
+            let running = !ctrs.isEmpty && ctrs.allSatisfy(\.isRunning)
+            return !running || now.timeIntervalSince(since) < grace
+        }
     }
 
     // MARK: System

@@ -14,6 +14,24 @@ final class SnapshotTests: XCTestCase {
         XCTAssertEqual(s.host.shortModel, "Raspberry Pi 5")
     }
 
+    func testTailscaleRoute() throws {
+        let ts = try XCTUnwrap(try SampleSnapshot.make().tailscale)
+        XCTAssertEqual(ts.route, .direct(endpoint: "192.168.1.46:41641"))
+        XCTAssertNil(ts.keyExpiryDate, "null key_expiry means expiry is off")
+        XCTAssertFalse(ts.keyExpiresSoon())
+
+        func decode(_ peer: String, expiry: String = "null") throws -> Tailscale {
+            let json = #"{"name": "raspberrypi", "ip": "100.64.0.2", "tailnet": "t.ts.net", "key_expiry": \#(expiry), "client_ip": "100.64.0.1", "peer": \#(peer)}"#
+            let d = JSONDecoder()
+            d.keyDecodingStrategy = .convertFromSnakeCase
+            return try d.decode(Tailscale.self, from: Data(json.utf8))
+        }
+        XCTAssertEqual(try decode(#"{"name": "mac", "ip": "100.64.0.1", "endpoint": null, "relay": "mia"}"#).route, .relayed(region: "mia"))
+        XCTAssertEqual(try decode("null").route, .local)
+        let soon = Date().addingTimeInterval(7 * 86_400).timeIntervalSince1970
+        XCTAssertTrue(try decode("null", expiry: "\(soon)").keyExpiresSoon())
+    }
+
     func testSchemaMismatchIsAClearError() {
         let old = Data(SampleSnapshot.json.replacingOccurrences(of: "\"schema\": \(Snapshot.expectedSchema)", with: "\"schema\": 1").utf8)
         XCTAssertThrowsError(try Snapshot.decode(old)) { error in
@@ -102,6 +120,41 @@ final class AlertRulesTests: XCTestCase {
         let ids = Set(alerts(try SampleSnapshot.make()).map(\.id))
         XCTAssertTrue(ids.contains("svc.http.http://127.0.0.1:8081/healthz"))
         XCTAssertFalse(ids.contains("svc.config"), "services.toml read fine")
+    }
+
+    func testAppStoppedOnPurposeRaisesNothing() throws {
+        let s = try SampleSnapshot.make()
+        let down = { (url: String) in PublicCheck(url: url, status: 502, latencyMs: nil, cfRay: nil, error: nil, checkedAt: Date()) }
+        let checks = [down("https://mc-server.example.com"), down("https://blog.example.com")]
+        func ids(stopped: Set<String>) -> Set<String> {
+            Set(AlertRules.evaluate(AlertInput(snapshot: s, history: History(), publicChecks: checks, consecutiveFailures: 0,
+                                               lastError: nil, stoppedApps: stopped, now: Date(timeIntervalSince1970: 1796487000))).map(\.id))
+        }
+        let normal = ids(stopped: [])
+        XCTAssertTrue(normal.contains("svc.http.http://127.0.0.1:8081/healthz"))
+        XCTAssertTrue(normal.contains("pub.https://mc-server.example.com"))
+
+        let quiet = ids(stopped: ["Minecraft"])
+        XCTAssertFalse(quiet.contains("svc.http.http://127.0.0.1:8081/healthz"), "its own check")
+        XCTAssertFalse(quiet.contains("pub.https://mc-server.example.com"), "a site named after one of its containers")
+        XCTAssertTrue(quiet.contains("pub.https://blog.example.com"), "other sites still alert")
+        XCTAssertTrue(quiet.contains("sec.token.old_tunnel"), "other findings still alert")
+        XCTAssertEqual(s.services.first { $0.name == "Minecraft" }?.level(in: s, stopped: ["Minecraft": Date()]), .off)
+        XCTAssertEqual(s.containersStoppedOnPurpose(["Minecraft": Date()]), ["mc-server": "Minecraft"])
+        XCTAssertEqual(s.stoppedApp(servingSite: "https://mc-server.example.com", ["Minecraft": Date()]), "Minecraft")
+        XCTAssertNil(s.stoppedApp(servingSite: "https://mc-server.example.com", [:]), "only while it's stopped on purpose")
+    }
+
+    func testStoppedAppsUnmuteWhenRunningAgainOrGone() throws {
+        // "Web app" points at the running pi-router container here, so it counts as running.
+        let json = SampleSnapshot.json.replacingOccurrences(of: #""containers": ["webapp-api-1"]"#, with: #""containers": ["pi-router"]"#)
+        let s = try Snapshot.decode(Data(json.utf8))
+        let now = Date()
+        let old = now.addingTimeInterval(-600)
+        let kept = AlertRules.stillStopped(["Web app": old, "Minecraft": old, "Gone": old], in: s, now: now)
+        XCTAssertEqual(Set(kept.keys), ["Minecraft"], "running again and missing apps are unmuted")
+        XCTAssertEqual(Set(AlertRules.stillStopped(["Web app": now], in: s, now: now).keys), ["Web app"],
+                       "a poll from just before the stop doesn't unmute it")
     }
 
     func testUnreachablePi() {

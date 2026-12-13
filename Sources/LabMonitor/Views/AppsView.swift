@@ -23,11 +23,14 @@ struct AppsView: View {
                         VStack(alignment: .leading, spacing: 6) { ForEach(issues) { AlertRow(alert: $0) } }
                     }
                 }
-                LazyVGrid(columns: columns, alignment: .leading, spacing: 14) {
-                    ForEach(s.services) { service in
-                        AppTile(service: service, snapshot: s,
-                                addMedia: MediaRequest.apps.contains(service.appId ?? "") ? { media = MediaRequest(items: $0) } : nil)
-                    }
+                let (active, stopped) = split(s)
+                if !active.isEmpty {
+                    if !stopped.isEmpty { Text("Active").font(Theme.panelTitle) }
+                    tiles(active, in: s)
+                }
+                if !stopped.isEmpty {
+                    Text("Inactive").font(Theme.panelTitle).padding(.top, active.isEmpty ? 0 : 6)
+                    tiles(stopped, in: s)
                 }
                 Text("Add apps").font(Theme.panelTitle).padding(.top, 6)
                 LazyVGrid(columns: columns, alignment: .leading, spacing: 14) {
@@ -46,9 +49,25 @@ struct AppsView: View {
         }
     }
 
+    /// Running apps first; stopped ones (by you, or not running at all) in their own section.
+    private func split(_ s: Snapshot) -> (active: [Service], stopped: [Service]) {
+        let stopped = { (svc: Service) in monitor.settings.stoppedApps[svc.name] != nil || !svc.isRunning(in: s) }
+        return (s.services.filter { !stopped($0) }, s.services.filter(stopped))
+    }
+
+    private func tiles(_ services: [Service], in s: Snapshot) -> some View {
+        LazyVGrid(columns: columns, alignment: .leading, spacing: 14) {
+            ForEach(services) { service in
+                AppTile(service: service, snapshot: s,
+                        addMedia: MediaRequest.apps.contains(service.appId ?? "") ? { media = MediaRequest(items: $0) } : nil)
+            }
+        }
+    }
+
     private func subtitle(_ s: Snapshot) -> String {
         if let error = s.servicesConfig.error { return "services.toml couldn't be read: \(error)" }
-        return "\(Fmt.count(s.services.count, "app")) on the Pi. Click one to open it."
+        let stopped = split(s).stopped.count
+        return "\(Fmt.count(s.services.count, "app")) on the Pi\(stopped > 0 ? ", \(stopped) inactive" : ""). Click one to open it."
     }
 }
 
@@ -63,11 +82,7 @@ private struct AppTile: View {
     var addMedia: (([URL]) -> Void)?
     @State private var dropTargeted = false
 
-    /// Containers decide, or for an app without any, whether its web interface answers.
-    private var running: Bool {
-        let ctrs = service.containerList(in: snapshot)
-        return ctrs.isEmpty ? service.checks.contains(where: \.ok) : ctrs.contains(where: \.isRunning)
-    }
+    private var running: Bool { service.isRunning(in: snapshot) }
     private var canStartStop: Bool {
         !service.containers.isEmpty || service.commands.contains("start") || service.commands.contains("stop")
     }
@@ -84,7 +99,7 @@ private struct AppTile: View {
                     }
                     Spacer(minLength: 0)
                     HStack(spacing: 6) {
-                        StatusDot(level: service.level(in: snapshot), size: 7)
+                        StatusDot(level: service.level(in: snapshot, stopped: monitor.settings.stoppedApps), size: 7)
                         Text(footer).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
